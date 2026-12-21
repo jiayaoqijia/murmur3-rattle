@@ -1,0 +1,569 @@
+-- Copyright 2026 The murmur3-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Examples
+pub mod Steps
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.murmur3.crate.needs use
+    words-put-returns-goal, x64_128-finalize-returns-goal, x64_128-fmix64-returns-goal,
+    x64_128-impl-HasherX64_128-finish-returns-goal, x64_128-impl-HasherX64_128-write-put-2-requires-goal,
+    x64_128-impl-HasherX64_128-write-returns-goal, x64_128-impl-HasherX64_128-write-returns-then-len-filled-goal,
+    x64_128-mix-returns-goal, x64_128-murmur3_x64_128_of_slice-returns-goal, x64_128-settle-loop-rest-preserved-goal,
+    x64_128-settle-returns-goal, x64_128-spread-returns-goal, x64_128-stir1-returns-goal, x64_128-stir2-returns-goal,
+    x64_128-tail-returns-goal, x86_128-finalize-returns-goal, x86_128-impl-HasherX86_128-finish-returns-goal,
+    x86_128-impl-HasherX86_128-write-put-2-requires-goal, x86_128-impl-HasherX86_128-write-returns-goal,
+    x86_128-impl-HasherX86_128-write-returns-then-len-filled-goal, x86_128-mix-returns-goal,
+    x86_128-murmur3_x86_128_of_slice-returns-goal, x86_128-settle-loop-rest-preserved-goal, x86_128-settle-returns-goal,
+    x86_128-spread-returns-goal, x86_128-stir1-returns-goal, x86_128-stir2-returns-goal, x86_128-stir3-returns-goal,
+    x86_128-stir4-returns-goal, x86_128-tail-returns-goal, x86_32-finalize-returns-goal, x86_32-fmix32-returns-goal,
+    x86_32-impl-Hasher32-finish-returns-goal, x86_32-impl-Hasher32-write-put-2-requires-goal,
+    x86_32-impl-Hasher32-write-returns-goal, x86_32-impl-Hasher32-write-returns-then-len-filled-goal,
+    x86_32-mix-returns-goal, x86_32-murmur3_32_of_slice-returns-goal, x86_32-settle-loop-rest-preserved-goal,
+    x86_32-settle-returns-goal, x86_32-stir-returns-goal, x86_32-tail-returns-goal
+from Rattle.murmur3.crate.proofs.Steps use
+    block_by, filled_by, gets_none, gets_some, left_by, long_by, mixed32, mixed64, pasted, put_by, short_by, stirred32,
+    stirred64, wide_by
+from Rattle.murmur3.specs.Lemmas.Pieces use settle-few
+from Rattle.murmur3.specs.Murmur3 use
+    Four, Two, add32, add64, finalize_x64_128, finalize_x86_128, finalize_x86_32, fmix32, fmix64, fmix_each32,
+    fmix_each64, getblock32, getblock64, mix_x64_128, mix_x86_128, mix_x86_32, mul32, mul64, murmur3_x64_128,
+    murmur3_x86_128, murmur3_x86_32, out32, out64, rotl32, spread_x64_128, spread_x86_128, stir1_x64_128, stir1_x86_128,
+    stir2_x64_128, stir2_x86_128, stir3_x86_128, stir4_x86_128, stir_x86_32, tail_x64_128, tail_x86_128, tail_x86_32,
+    with_length32, with_length64
+from Rattle.murmur3.specs.Stream use
+    Settled, digest_x64_128, digest_x86_128, digest_x86_32, more_x64_128, more_x86_128, more_x86_32, settle
+from native.List use drop, length, take
+from std.List use ◌++◌
+from std.Logic use inl, inr
+from std.Option use Option, none
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- `split_first_chunk` gave nothing.
+too_few : {A : Type 0} {size n : ℕ} {Picks : A → Type 0} {result : Option A}
+    → Gets (size ≤ n) Picks result
+    → result ≡ none
+    → n < size
+too_few gets is = let no = gets_none gets is in omega no
+
+-- The finalization sees a length only modulo 2 ^ 32 or 2 ^ 64.
+same_length_x86_32 : (m n h : ℕ) → m % 2 ^ 32 ≡ n % 2 ^ 32 → finalize_x86_32 m h ≡ finalize_x86_32 n h
+unfolding finalize_x86_32
+same_length_x86_32 m n h e = ap (λ it. fmix32 (bit_xor h it)) e
+
+same_length_x86_128 : (m n : ℕ) (h : Four)
+    → m % 2 ^ 32 ≡ n % 2 ^ 32
+    → out32 (finalize_x86_128 m h) ≡ out32 (finalize_x86_128 n h)
+unfolding finalize_x86_128
+same_length_x86_128 m n h e = rw e refl
+
+same_length_x64_128 : (m n : ℕ) (h : Two)
+    → m % 2 ^ 64 ≡ n % 2 ^ 64
+    → out64 (finalize_x64_128 m h) ≡ out64 (finalize_x64_128 n h)
+unfolding finalize_x64_128
+same_length_x64_128 m n h e = rw e refl
+
+pub words-put-returns {𝓁} : words-put-returns-goal {𝓁}
+words-put-returns known =
+    known.end-target
+    ∙ put_by known.args.target.old known.args.source.now known.borrow-split_at_mut.new
+        known.split_at_mut.result.0.old known.split_at_mut.result.0.new known.split_at_mut.result.1.old
+        known.split_at_mut.result.1.new known.split_at_mut-2.result.0.new known.split_at_mut-2.result.1.old
+        known.split_at_mut-2.result.1.new known.args.at known.len.result known.len.ensures.value
+        known.split_at_mut.ensures.front known.split_at_mut.ensures.rest known.split_at_mut.ensures.writes_back
+        known.end-value-2.0 known.split_at_mut-2.ensures.rest
+        (known.end-value-2.1.0 ∙ known.split_at_mut-2.ensures.writes_back)
+        (known.end-value.0 ∙ known.copy_from_slice.ensures.value) known.end-value.1.0
+
+pub x86_32-fmix32-returns {𝓁} : x86_32-fmix32-returns-goal {𝓁}
+unfolding fmix32
+x86_32-fmix32-returns known =
+    let turn : (n : ℕ) → ℕ → ℕ = λ n it. bit_xor it (it / 2 ^ n) in
+    ap (turn 16)
+      (known.wrapping_mul-h4.ensures.value
+        ∙ ap (λ it. mul32 it 0xc2b2ae35)
+            (known.h3.is
+              ∙ ap (turn 13)
+                  (known.wrapping_mul-h2.ensures.value ∙ ap (λ it. mul32 it 0x85ebca6b) known.h1.is)))
+
+pub x64_128-fmix64-returns {𝓁} : x64_128-fmix64-returns-goal {𝓁}
+unfolding fmix64
+x64_128-fmix64-returns known =
+    let turn : (n : ℕ) → ℕ → ℕ = λ n it. bit_xor it (it / 2 ^ n) in
+    ap (turn 33)
+      (known.wrapping_mul-k4.ensures.value
+        ∙ ap (λ it. mul64 it 0xc4ceb9fe1a85ec53)
+            (known.k3.is
+              ∙ ap (turn 33)
+                  (known.wrapping_mul-k2.ensures.value ∙ ap (λ it. mul64 it 0xff51afd7ed558ccd) known.k1.is)))
+
+pub x86_32-stir-returns {𝓁} : x86_32-stir-returns-goal {𝓁}
+unfolding stir_x86_32
+x86_32-stir-returns known =
+    stirred32 known.args.k1 0xcc9e2d51 15 0x1b873593 known.wrapping_mul.result known.rotate_left.result
+      known.wrapping_mul-2.result
+      known.wrapping_mul.ensures.value known.rotate_left.ensures.value known.wrapping_mul-2.ensures.value
+
+pub x86_32-mix-returns {𝓁} : x86_32-mix-returns-goal {𝓁}
+unfolding mix_x86_32
+x86_32-mix-returns known =
+    known.times5.ensures.value
+    ∙ ap (λ it. add32 (mul32 it 5) 0xe6546b64)
+        (known.rotate_left.ensures.value
+          ∙ ap (λ it. rotl32 (bit_xor known.args.h1 it) 13)
+              (known.stir.ensures.value ∙ ap stir_x86_32 known.next32.ensures.number))
+
+pub x86_32-tail-returns {𝓁} : x86_32-tail-returns-goal {𝓁}
+unfolding tail_x86_32
+x86_32-tail-returns known =
+    ap (bit_xor known.args.h1) (known.stir.ensures.value ∙ ap stir_x86_32 known.next32.ensures.number)
+
+pub x86_32-finalize-returns {𝓁} : x86_32-finalize-returns-goal {𝓁}
+unfolding finalize_x86_32
+x86_32-finalize-returns known =
+    let len : known.args.len ≡ known.args.len % 2 ^ 32 = omega known.ranges.len in
+    known.fmix32.ensures.value ∙ ap (λ it. fmix32 (bit_xor known.args.h1 it)) len
+
+pub x86_128-stir1-returns {𝓁} : x86_128-stir1-returns-goal {𝓁}
+unfolding stir1_x86_128
+x86_128-stir1-returns known =
+    stirred32 known.args.k1 0x239b961b 15 0xab0e9789 known.wrapping_mul.result known.rotate_left.result
+      known.wrapping_mul-2.result
+      known.wrapping_mul.ensures.value known.rotate_left.ensures.value known.wrapping_mul-2.ensures.value
+
+pub x86_128-stir2-returns {𝓁} : x86_128-stir2-returns-goal {𝓁}
+unfolding stir2_x86_128
+x86_128-stir2-returns known =
+    stirred32 known.args.k2 0xab0e9789 16 0x38b34ae5 known.wrapping_mul.result known.rotate_left.result
+      known.wrapping_mul-2.result
+      known.wrapping_mul.ensures.value known.rotate_left.ensures.value known.wrapping_mul-2.ensures.value
+
+pub x86_128-stir3-returns {𝓁} : x86_128-stir3-returns-goal {𝓁}
+unfolding stir3_x86_128
+x86_128-stir3-returns known =
+    stirred32 known.args.k3 0x38b34ae5 17 0xa1e38b93 known.wrapping_mul.result known.rotate_left.result
+      known.wrapping_mul-2.result
+      known.wrapping_mul.ensures.value known.rotate_left.ensures.value known.wrapping_mul-2.ensures.value
+
+pub x86_128-stir4-returns {𝓁} : x86_128-stir4-returns-goal {𝓁}
+unfolding stir4_x86_128
+x86_128-stir4-returns known =
+    stirred32 known.args.k4 0xa1e38b93 18 0x239b961b known.wrapping_mul.result known.rotate_left.result
+      known.wrapping_mul-2.result
+      known.wrapping_mul.ensures.value known.rotate_left.ensures.value known.wrapping_mul-2.ensures.value
+
+pub x86_128-mix-returns {𝓁} : x86_128-mix-returns-goal {𝓁}
+unfolding mix_x86_128
+x86_128-mix-returns known =
+    let s1 : known.stir1.result ≡ stir1_x86_128 (getblock32 0 known.args.block.now) =
+      known.stir1.ensures.value ∙ ap (λ (it : ℕ × ℕ × ℕ × ℕ). stir1_x86_128 it.0) known.load-k1.ensures.value in
+    let s2 : known.stir2.result ≡ stir2_x86_128 (getblock32 1 known.args.block.now) =
+      known.stir2.ensures.value ∙ ap (λ (it : ℕ × ℕ × ℕ × ℕ). stir2_x86_128 it.1) known.load-k1.ensures.value in
+    let s3 : known.stir3.result ≡ stir3_x86_128 (getblock32 2 known.args.block.now) =
+      known.stir3.ensures.value ∙ ap (λ (it : ℕ × ℕ × ℕ × ℕ). stir3_x86_128 it.2) known.load-k1.ensures.value in
+    let s4 : known.stir4.result ≡ stir4_x86_128 (getblock32 3 known.args.block.now) =
+      known.stir4.ensures.value ∙ ap (λ (it : ℕ × ℕ × ℕ × ℕ). stir4_x86_128 it.3) known.load-k1.ensures.value in
+    let h1 = mixed32 known.fields_of-h.h1 known.stir1.result _ 19 known.fields_of-h.h2 _ 0x561ccd1b
+      known.rotate_left.result known.wrapping_add.result known.wrapping_mul.result
+      known.wrapping_add-h1.result s1 refl known.rotate_left.ensures.value
+      known.wrapping_add.ensures.value known.wrapping_mul.ensures.value
+      known.wrapping_add-h1.ensures.value in
+    let h2 = mixed32 known.fields_of-h.h2 known.stir2.result _ 17 known.fields_of-h.h3 _ 0x0bcaa747
+      known.rotate_left-2.result known.wrapping_add-2.result known.wrapping_mul-2.result
+      known.wrapping_add-h2.result s2 refl known.rotate_left-2.ensures.value
+      known.wrapping_add-2.ensures.value known.wrapping_mul-2.ensures.value
+      known.wrapping_add-h2.ensures.value in
+    let h3 = mixed32 known.fields_of-h.h3 known.stir3.result _ 15 known.fields_of-h.h4 _ 0x96cd1c35
+      known.rotate_left-3.result known.wrapping_add-3.result known.wrapping_mul-3.result
+      known.wrapping_add-h3.result s3 refl known.rotate_left-3.ensures.value
+      known.wrapping_add-3.ensures.value known.wrapping_mul-3.ensures.value
+      known.wrapping_add-h3.ensures.value in
+    let h4 = mixed32 known.fields_of-h.h4 known.stir4.result _ 13 known.wrapping_add-h1.result _ 0x32ac3b17
+      known.rotate_left-4.result known.wrapping_add-4.result known.wrapping_mul-4.result
+      known.wrapping_add-h4.result s4 h1 known.rotate_left-4.ensures.value
+      known.wrapping_add-4.ensures.value known.wrapping_mul-4.ensures.value
+      known.wrapping_add-h4.ensures.value in
+    (λ i. record { h1 = h1 i; h2 = h2 i; h3 = h3 i; h4 = h4 i })
+    ∙ ap (mix_x86_128 known.args.block.now) (sym known.fields_of-h.is)
+
+pub x86_128-tail-returns {𝓁} : x86_128-tail-returns-goal {𝓁}
+unfolding tail_x86_128
+x86_128-tail-returns known =
+    let s1 : known.stir1.result ≡ stir1_x86_128 (getblock32 0 known.args.tail.now) =
+      known.stir1.ensures.value ∙ ap (λ (it : ℕ × ℕ × ℕ × ℕ). stir1_x86_128 it.0) known.load-k1.ensures.value in
+    let s2 : known.stir2.result ≡ stir2_x86_128 (getblock32 1 known.args.tail.now) =
+      known.stir2.ensures.value ∙ ap (λ (it : ℕ × ℕ × ℕ × ℕ). stir2_x86_128 it.1) known.load-k1.ensures.value in
+    let s3 : known.stir3.result ≡ stir3_x86_128 (getblock32 2 known.args.tail.now) =
+      known.stir3.ensures.value ∙ ap (λ (it : ℕ × ℕ × ℕ × ℕ). stir3_x86_128 it.2) known.load-k1.ensures.value in
+    let s4 : known.stir4.result ≡ stir4_x86_128 (getblock32 3 known.args.tail.now) =
+      known.stir4.ensures.value ∙ ap (λ (it : ℕ × ℕ × ℕ × ℕ). stir4_x86_128 it.3) known.load-k1.ensures.value in
+    (λ i. record { h1 = bit_xor known.fields_of-h.h1 (s1 i); h2 = bit_xor known.fields_of-h.h2 (s2 i);
+      h3 = bit_xor known.fields_of-h.h3 (s3 i); h4 = bit_xor known.fields_of-h.h4 (s4 i) })
+    ∙ ap (tail_x86_128 known.args.tail.now) (sym known.fields_of-h.is)
+
+pub x86_128-spread-returns {𝓁} : x86_128-spread-returns-goal {𝓁}
+unfolding spread_x86_128
+x86_128-spread-returns known =
+    let h1 = known.wrapping_add-h1.ensures.value
+      ∙ ap (λ it. add32 it known.fields_of-h.h4)
+          (known.wrapping_add-2.ensures.value
+            ∙ ap (λ it. add32 it known.fields_of-h.h3) known.wrapping_add.ensures.value) in
+    let h2 = known.wrapping_add-3.ensures.value ∙ ap (add32 known.fields_of-h.h2) h1 in
+    let h3 = known.wrapping_add-4.ensures.value ∙ ap (add32 known.fields_of-h.h3) h1 in
+    let h4 = known.wrapping_add-5.ensures.value ∙ ap (add32 known.fields_of-h.h4) h1 in
+    (λ i. record { h1 = h1 i; h2 = h2 i; h3 = h3 i; h4 = h4 i }) ∙ ap spread_x86_128 (sym known.fields_of-h.is)
+
+pub x86_128-finalize-returns {𝓁} : x86_128-finalize-returns-goal {𝓁}
+unfolding finalize_x86_128
+x86_128-finalize-returns known =
+    let len : known.args.len ≡ known.args.len % 2 ^ 32 = omega known.ranges.len in
+    let start : Four = record { h1 = known.fields_of-h.h1; h2 = known.fields_of-h.h2; h3 = known.fields_of-h.h3;
+      h4 = known.fields_of-h.h4 } in
+    let a = sym known.fields_of-a.is
+      ∙ known.spread-a.ensures.value
+      ∙ ap (λ it. spread_x86_128 (record { h1 = bit_xor start.h1 it; h2 = bit_xor start.h2 it;
+        h3 = bit_xor start.h3 it; h4 = bit_xor start.h4 it })) len
+      ∙ ap (λ it. spread_x86_128 (with_length32 known.args.len it)) (sym known.fields_of-h.is) in
+    let b = sym known.fields_of-b.is
+      ∙ known.spread-b.ensures.value
+      ∙ ap spread_x86_128 (λ i. record { h1 = known.fmix32.ensures.value i; h2 = known.fmix32-2.ensures.value i;
+        h3 = known.fmix32-3.ensures.value i; h4 = known.fmix32-4.ensures.value i })
+      ∙ ap (λ it. spread_x86_128 (fmix_each32 it)) a in
+    wide_by known.fields_of-b.h1 known.fields_of-b.h2 known.fields_of-b.h3 known.fields_of-b.h4
+      known.ranges-fields_of-b.b-h1 known.ranges-fields_of-b.b-h2 known.ranges-fields_of-b.b-h3
+        known.ranges-fields_of-b.b-h4
+    ∙ ap out32 b
+
+pub x64_128-stir1-returns {𝓁} : x64_128-stir1-returns-goal {𝓁}
+unfolding stir1_x64_128
+x64_128-stir1-returns known =
+    stirred64 known.args.k1 0x87c37b91114253d5 31 0x4cf5ad432745937f known.wrapping_mul.result known.rotate_left.result
+      known.wrapping_mul-2.result
+      known.wrapping_mul.ensures.value known.rotate_left.ensures.value known.wrapping_mul-2.ensures.value
+
+pub x64_128-stir2-returns {𝓁} : x64_128-stir2-returns-goal {𝓁}
+unfolding stir2_x64_128
+x64_128-stir2-returns known =
+    stirred64 known.args.k2 0x4cf5ad432745937f 33 0x87c37b91114253d5 known.wrapping_mul.result known.rotate_left.result
+      known.wrapping_mul-2.result
+      known.wrapping_mul.ensures.value known.rotate_left.ensures.value known.wrapping_mul-2.ensures.value
+
+pub x64_128-mix-returns {𝓁} : x64_128-mix-returns-goal {𝓁}
+unfolding mix_x64_128
+x64_128-mix-returns known =
+    let s1 : known.stir1.result ≡ stir1_x64_128 (getblock64 0 known.args.block.now) =
+      known.stir1.ensures.value ∙ ap (λ (it : ℕ × ℕ). stir1_x64_128 it.0) known.load-k1.ensures.value in
+    let s2 : known.stir2.result ≡ stir2_x64_128 (getblock64 1 known.args.block.now) =
+      known.stir2.ensures.value ∙ ap (λ (it : ℕ × ℕ). stir2_x64_128 it.1) known.load-k1.ensures.value in
+    let h1 = mixed64 known.fields_of-h.h1 known.stir1.result _ 27 known.fields_of-h.h2 _ 0x52dce729
+      known.rotate_left.result known.wrapping_add.result known.times5_1-h1.result s1 refl
+        known.rotate_left.ensures.value
+      known.wrapping_add.ensures.value known.times5_1-h1.ensures.value in
+    let h2 = mixed64 known.fields_of-h.h2 known.stir2.result _ 31 known.times5_1-h1.result _ 0x38495ab5
+      known.rotate_left-2.result known.wrapping_add-2.result known.times5_2-h2.result s2 h1
+      known.rotate_left-2.ensures.value known.wrapping_add-2.ensures.value known.times5_2-h2.ensures.value in
+    (λ i. record { h1 = h1 i; h2 = h2 i })
+    ∙ ap (mix_x64_128 known.args.block.now) (sym known.fields_of-h.is)
+
+pub x64_128-tail-returns {𝓁} : x64_128-tail-returns-goal {𝓁}
+unfolding tail_x64_128
+x64_128-tail-returns known =
+    let s1 : known.stir1.result ≡ stir1_x64_128 (getblock64 0 known.args.tail.now) =
+      known.stir1.ensures.value ∙ ap (λ (it : ℕ × ℕ). stir1_x64_128 it.0) known.load-k1.ensures.value in
+    let s2 : known.stir2.result ≡ stir2_x64_128 (getblock64 1 known.args.tail.now) =
+      known.stir2.ensures.value ∙ ap (λ (it : ℕ × ℕ). stir2_x64_128 it.1) known.load-k1.ensures.value in
+    (λ i. record { h1 = bit_xor known.fields_of-h.h1 (s1 i); h2 = bit_xor known.fields_of-h.h2 (s2 i) })
+    ∙ ap (tail_x64_128 known.args.tail.now) (sym known.fields_of-h.is)
+
+pub x64_128-spread-returns {𝓁} : x64_128-spread-returns-goal {𝓁}
+unfolding spread_x64_128
+x64_128-spread-returns known =
+    let h1 = known.wrapping_add-h1.ensures.value in
+    let h2 = known.wrapping_add.ensures.value ∙ ap (add64 known.fields_of-h.h2) h1 in
+    (λ i. record { h1 = h1 i; h2 = h2 i }) ∙ ap spread_x64_128 (sym known.fields_of-h.is)
+
+pub x64_128-finalize-returns {𝓁} : x64_128-finalize-returns-goal {𝓁}
+unfolding finalize_x64_128
+x64_128-finalize-returns known =
+    let len : known.args.len ≡ known.args.len % 2 ^ 64 = omega known.ranges.len in
+    let start : Two = record { h1 = known.fields_of-h.h1; h2 = known.fields_of-h.h2 } in
+    let a = sym known.fields_of-a.is
+      ∙ known.spread-a.ensures.value
+      ∙ ap (λ it. spread_x64_128 (record { h1 = bit_xor start.h1 it; h2 = bit_xor start.h2 it })) len
+      ∙ ap (λ it. spread_x64_128 (with_length64 known.args.len it)) (sym known.fields_of-h.is) in
+    let b = sym known.fields_of-b.is
+      ∙ known.spread-b.ensures.value
+      ∙ ap spread_x64_128 (λ i. record { h1 = known.fmix64.ensures.value i; h2 = known.fmix64-2.ensures.value i })
+      ∙ ap (λ it. spread_x64_128 (fmix_each64 it)) a in
+    omega known.ranges-fields_of-b.b-h2
+    ∙ ap out64 b
+
+pub x86_32-settle-loop-rest-preserved {𝓁} : x86_32-settle-loop-rest-preserved-goal {𝓁}
+x86_32-settle-loop-rest-preserved known =
+    let parts = gets_some known.split_first_chunk.ensures.value known.in-Some.is in
+    block_by 4 mix_x86_32 known.loop-rest.rest.now known.in-Some.field-0.0.now known.in-Some.field-0.1.now
+      known.loop-rest.h known.mix-h.result omega parts.0 parts.1.0 parts.1.1 known.mix-h.ensures.value
+    ∙ known.loop-rest.invariant
+
+pub x86_32-settle-returns {𝓁} : x86_32-settle-returns-goal {𝓁}
+x86_32-settle-returns known =
+    let few : length known.loop-rest.rest.now < 4 =
+      too_few known.split_first_chunk.ensures.value known.in-None.is in
+    sym (settle-few 4 mix_x86_32 known.loop-rest.rest.now known.loop-rest.h few) ∙ known.loop-rest.invariant
+
+pub x86_32-murmur3_32_of_slice-returns {𝓁} : x86_32-murmur3_32_of_slice-returns-goal {𝓁}
+unfolding murmur3_x86_32 settle
+x86_32-murmur3_32_of_slice-returns known =
+    let len : known.len.result % 2 ^ 32 % 2 ^ 32 ≡ length known.args.source.now % 2 ^ 32 = omega
+      known.len.ensures.value in
+    known.finalize.ensures.value
+    ∙ ap (λ it. finalize_x86_32 (known.len.result % 2 ^ 32) it)
+        (known.tail.ensures.value
+          ∙ ap (λ (it : Settled ℕ). tail_x86_32 it.rest it.h) known.settle-h.ensures.value)
+    ∙ same_length_x86_32 (known.len.result % 2 ^ 32) (length known.args.source.now) _ len
+
+pub x86_32-impl-Hasher32-write-returns-then-len-filled {𝓁} : x86_32-impl-Hasher32-write-returns-then-len-filled-goal {𝓁}
+x86_32-impl-Hasher32-write-returns-then-len-filled known =
+    let len : known.wrapping_add-len.result ≡ (known.fields_of-self.len + length known.args.bytes.now) % 2 ^ 32 =
+      omega (known.wrapping_add-len.ensures.value, known.len.ensures.value) in
+    let few : known.fields_of-self.len % 4 + length known.args.bytes.now < 4 =
+      omega (known.filled.is, known.len-2.ensures.value, known.if-len-filled.is) in
+    known.end-self
+    ∙ short_by 4 mix_x86_32 (2 ^ 32) (known.fields_of-self.len % 4) (known.wrapping_add-len.result % 4)
+        known.wrapping_add-len.result known.fields_of-self.h known.fields_of-self.len known.fields_of-self.buffer
+        known.borrow-put.new known.args.bytes.now known.ranges-fields_of-self.self-buffer-length few (omega (len, few))
+        (known.put.ensures.value ∙ ap (λ n. pasted n known.fields_of-self.buffer known.args.bytes.now) known.filled.is)
+        len
+    ∙ ap (more_x86_32 known.args.bytes.now) (sym known.fields_of-self.is)
+
+pub x86_32-impl-Hasher32-write-put-2-requires {𝓁} : x86_32-impl-Hasher32-write-put-2-requires-goal {𝓁}
+x86_32-impl-Hasher32-write-put-2-requires known =
+    let left = left_by 4 mix_x86_32 known.if-filled-ne0.rest.now known.settle-h.result.1.now known.if-filled-ne0.h
+      known.settle-h.result.0 omega known.settle-h.ensures.value in
+    omega (left, known.ranges-if-filled-ne0.self-buffer-length)
+
+pub x86_32-impl-Hasher32-write-returns {𝓁} : x86_32-impl-Hasher32-write-returns-goal {𝓁}
+x86_32-impl-Hasher32-write-returns known =
+    let at : ℕ = known.fields_of-self.len % 4 in
+    let len : known.wrapping_add-len.result ≡ (known.fields_of-self.len + length known.args.bytes.now) % 2 ^ 32 =
+      omega (known.wrapping_add-len.ensures.value, known.len.ensures.value) in
+    let enough : 4 - at ≤ length known.args.bytes.now =
+      omega (known.filled.is, known.len-2.ensures.value, known.if-len-filled.is) in
+    let all : settle 4 mix_x86_32 known.if-filled-ne0.rest.now known.if-filled-ne0.h
+        ≡ settle 4 mix_x86_32 (take at known.fields_of-self.buffer ++ known.args.bytes.now) known.fields_of-self.h =
+      elim known.if-filled-ne0.branch [
+          inl way ↦
+            (λ i. settle 4 mix_x86_32 (way.rest-is i).now (way.h-is i))
+            ∙ filled_by 4 mix_x86_32 at known.fields_of-self.h way.mix-h.result known.fields_of-self.buffer
+                way.borrow-put-then-filled-ne0.new known.args.bytes.now way.split_at-first.result.0.now
+                way.split_at-first.result.1.now omega known.ranges-fields_of-self.self-buffer-length omega enough
+                (way.split_at-first.ensures.front ∙ ap (λ n. take (4 - n) known.args.bytes.now) known.filled.is)
+                (way.split_at-first.ensures.rest ∙ ap (λ n. drop (4 - n) known.args.bytes.now) known.filled.is)
+                (way.put-then-filled-ne0.ensures.value
+                  ∙ ap (λ n. pasted n known.fields_of-self.buffer way.split_at-first.result.0.now) known.filled.is)
+                way.mix-h.ensures.value
+        | inr way ↦
+            (λ i. settle 4 mix_x86_32 (way.rest-is i).now (way.h-is i))
+            ∙ ap (λ n. settle 4 mix_x86_32 (take n known.fields_of-self.buffer ++ known.args.bytes.now)
+                  known.fields_of-self.h)
+                (sym way.if-filled-ne0.is ∙ known.filled.is)
+        ] in
+    known.end-self
+    ∙ long_by 4 mix_x86_32 (2 ^ 32) at (known.wrapping_add-len.result % 4) known.wrapping_add-len.result
+        known.fields_of-self.h known.settle-h.result.0 known.fields_of-self.len known.fields_of-self.buffer
+        known.if-filled-ne0.self-buffer known.borrow-put-2.new known.args.bytes.now known.settle-h.result.1.now
+        known.ranges-fields_of-self.self-buffer-length omega (omega len) (known.settle-h.ensures.value ∙ all)
+        known.put-2.ensures.value len
+    ∙ ap (more_x86_32 known.args.bytes.now) (sym known.fields_of-self.is)
+
+pub x86_32-impl-Hasher32-finish-returns {𝓁} : x86_32-impl-Hasher32-finish-returns-goal {𝓁}
+unfolding digest_x86_32
+x86_32-impl-Hasher32-finish-returns known =
+    known.finalize.ensures.value
+    ∙ ap (λ it. finalize_x86_32 known.fields_of-self.len it)
+        (known.tail.ensures.value
+          ∙ ap (λ it. tail_x86_32 it known.fields_of-self.h) known.split_at-kept.ensures.front)
+    ∙ ap digest_x86_32 (sym known.fields_of-self.is)
+
+pub x86_128-settle-loop-rest-preserved {𝓁} : x86_128-settle-loop-rest-preserved-goal {𝓁}
+x86_128-settle-loop-rest-preserved known =
+    let parts = gets_some known.split_first_chunk.ensures.value known.in-Some.is in
+    block_by 16 mix_x86_128 known.loop-rest.rest.now known.in-Some.field-0.0.now known.in-Some.field-0.1.now
+      known.loop-rest.h known.mix-h.result omega parts.0 parts.1.0 parts.1.1 known.mix-h.ensures.value
+    ∙ known.loop-rest.invariant
+
+pub x86_128-settle-returns {𝓁} : x86_128-settle-returns-goal {𝓁}
+x86_128-settle-returns known =
+    let few : length known.loop-rest.rest.now < 16 =
+      too_few known.split_first_chunk.ensures.value known.in-None.is in
+    sym (settle-few 16 mix_x86_128 known.loop-rest.rest.now known.loop-rest.h few) ∙ known.loop-rest.invariant
+
+pub x86_128-murmur3_x86_128_of_slice-returns {𝓁} : x86_128-murmur3_x86_128_of_slice-returns-goal {𝓁}
+unfolding murmur3_x86_128 settle
+x86_128-murmur3_x86_128_of_slice-returns known =
+    let len : known.len.result % 2 ^ 32 % 2 ^ 32 ≡ length known.args.source.now % 2 ^ 32 = omega
+      known.len.ensures.value in
+    known.finalize.ensures.value
+    ∙ ap (λ it. out32 (finalize_x86_128 (known.len.result % 2 ^ 32) it))
+        (known.tail.ensures.value
+          ∙ ap (λ (it : Settled Four). tail_x86_128 it.rest it.h) known.settle-h.ensures.value)
+    ∙ same_length_x86_128 (known.len.result % 2 ^ 32) (length known.args.source.now) _ len
+
+pub x86_128-impl-HasherX86_128-write-returns-then-len-filled {𝓁}
+    : x86_128-impl-HasherX86_128-write-returns-then-len-filled-goal {𝓁}
+x86_128-impl-HasherX86_128-write-returns-then-len-filled known =
+    let len : known.wrapping_add-len.result ≡ (known.fields_of-self.len + length known.args.bytes.now) % 2 ^ 32 =
+      omega (known.wrapping_add-len.ensures.value, known.len.ensures.value) in
+    let few : known.fields_of-self.len % 16 + length known.args.bytes.now < 16 =
+      omega (known.filled.is, known.len-2.ensures.value, known.if-len-filled.is) in
+    known.end-self
+    ∙ short_by 16 mix_x86_128 (2 ^ 32) (known.fields_of-self.len % 16) (known.wrapping_add-len.result % 16)
+        known.wrapping_add-len.result known.fields_of-self.h known.fields_of-self.len known.fields_of-self.buffer
+        known.borrow-put.new known.args.bytes.now known.ranges-fields_of-self.self-buffer-length few (omega (len, few))
+        (known.put.ensures.value ∙ ap (λ n. pasted n known.fields_of-self.buffer known.args.bytes.now) known.filled.is)
+        len
+    ∙ ap (more_x86_128 known.args.bytes.now) (sym known.fields_of-self.is)
+
+pub x86_128-impl-HasherX86_128-write-put-2-requires {𝓁} : x86_128-impl-HasherX86_128-write-put-2-requires-goal {𝓁}
+x86_128-impl-HasherX86_128-write-put-2-requires known =
+    let left = left_by 16 mix_x86_128 known.if-filled-ne0.rest.now known.settle-h.result.1.now known.if-filled-ne0.h
+      known.settle-h.result.0 omega known.settle-h.ensures.value in
+    omega (left, known.ranges-if-filled-ne0.self-buffer-length)
+
+pub x86_128-impl-HasherX86_128-write-returns {𝓁} : x86_128-impl-HasherX86_128-write-returns-goal {𝓁}
+x86_128-impl-HasherX86_128-write-returns known =
+    let at : ℕ = known.fields_of-self.len % 16 in
+    let len : known.wrapping_add-len.result ≡ (known.fields_of-self.len + length known.args.bytes.now) % 2 ^ 32 =
+      omega (known.wrapping_add-len.ensures.value, known.len.ensures.value) in
+    let enough : 16 - at ≤ length known.args.bytes.now =
+      omega (known.filled.is, known.len-2.ensures.value, known.if-len-filled.is) in
+    let all : settle 16 mix_x86_128 known.if-filled-ne0.rest.now known.if-filled-ne0.h
+        ≡ settle 16 mix_x86_128 (take at known.fields_of-self.buffer ++ known.args.bytes.now) known.fields_of-self.h =
+      elim known.if-filled-ne0.branch [
+          inl way ↦
+            (λ i. settle 16 mix_x86_128 (way.rest-is i).now (way.h-is i))
+            ∙ filled_by 16 mix_x86_128 at known.fields_of-self.h way.mix-h.result known.fields_of-self.buffer
+                way.borrow-put-then-filled-ne0.new known.args.bytes.now way.split_at-first.result.0.now
+                way.split_at-first.result.1.now omega known.ranges-fields_of-self.self-buffer-length omega enough
+                (way.split_at-first.ensures.front ∙ ap (λ n. take (16 - n) known.args.bytes.now) known.filled.is)
+                (way.split_at-first.ensures.rest ∙ ap (λ n. drop (16 - n) known.args.bytes.now) known.filled.is)
+                (way.put-then-filled-ne0.ensures.value
+                  ∙ ap (λ n. pasted n known.fields_of-self.buffer way.split_at-first.result.0.now) known.filled.is)
+                way.mix-h.ensures.value
+        | inr way ↦
+            (λ i. settle 16 mix_x86_128 (way.rest-is i).now (way.h-is i))
+            ∙ ap (λ n. settle 16 mix_x86_128 (take n known.fields_of-self.buffer ++ known.args.bytes.now)
+                  known.fields_of-self.h)
+                (sym way.if-filled-ne0.is ∙ known.filled.is)
+        ] in
+    known.end-self
+    ∙ long_by 16 mix_x86_128 (2 ^ 32) at (known.wrapping_add-len.result % 16) known.wrapping_add-len.result
+        known.fields_of-self.h known.settle-h.result.0 known.fields_of-self.len known.fields_of-self.buffer
+        known.if-filled-ne0.self-buffer known.borrow-put-2.new known.args.bytes.now known.settle-h.result.1.now
+        known.ranges-fields_of-self.self-buffer-length omega (omega len) (known.settle-h.ensures.value ∙ all)
+        known.put-2.ensures.value len
+    ∙ ap (more_x86_128 known.args.bytes.now) (sym known.fields_of-self.is)
+
+pub x86_128-impl-HasherX86_128-finish-returns {𝓁} : x86_128-impl-HasherX86_128-finish-returns-goal {𝓁}
+unfolding digest_x86_128
+x86_128-impl-HasherX86_128-finish-returns known =
+    known.finalize.ensures.value
+    ∙ ap (λ it. out32 (finalize_x86_128 known.fields_of-self.len it))
+        (known.tail.ensures.value
+          ∙ ap (λ it. tail_x86_128 it known.fields_of-self.h) known.split_at-kept.ensures.front)
+    ∙ ap digest_x86_128 (sym known.fields_of-self.is)
+
+pub x64_128-settle-loop-rest-preserved {𝓁} : x64_128-settle-loop-rest-preserved-goal {𝓁}
+x64_128-settle-loop-rest-preserved known =
+    let parts = gets_some known.split_first_chunk.ensures.value known.in-Some.is in
+    block_by 16 mix_x64_128 known.loop-rest.rest.now known.in-Some.field-0.0.now known.in-Some.field-0.1.now
+      known.loop-rest.h known.mix-h.result omega parts.0 parts.1.0 parts.1.1 known.mix-h.ensures.value
+    ∙ known.loop-rest.invariant
+
+pub x64_128-settle-returns {𝓁} : x64_128-settle-returns-goal {𝓁}
+x64_128-settle-returns known =
+    let few : length known.loop-rest.rest.now < 16 =
+      too_few known.split_first_chunk.ensures.value known.in-None.is in
+    sym (settle-few 16 mix_x64_128 known.loop-rest.rest.now known.loop-rest.h few) ∙ known.loop-rest.invariant
+
+pub x64_128-murmur3_x64_128_of_slice-returns {𝓁} : x64_128-murmur3_x64_128_of_slice-returns-goal {𝓁}
+unfolding murmur3_x64_128 settle
+x64_128-murmur3_x64_128_of_slice-returns known =
+    let len : known.len.result % 2 ^ 64 ≡ length known.args.source.now % 2 ^ 64 = omega known.len.ensures.value in
+    known.finalize.ensures.value
+    ∙ ap (λ it. out64 (finalize_x64_128 (known.len.result) it))
+        (known.tail.ensures.value
+          ∙ ap (λ (it : Settled Two). tail_x64_128 it.rest it.h) known.settle-h.ensures.value)
+    ∙ same_length_x64_128 (known.len.result) (length known.args.source.now) _ len
+
+pub x64_128-impl-HasherX64_128-write-returns-then-len-filled {𝓁}
+    : x64_128-impl-HasherX64_128-write-returns-then-len-filled-goal {𝓁}
+x64_128-impl-HasherX64_128-write-returns-then-len-filled known =
+    let len : known.wrapping_add-len.result ≡ (known.fields_of-self.len + length known.args.bytes.now) % 2 ^ 64 =
+      omega (known.wrapping_add-len.ensures.value, known.len.ensures.value) in
+    let few : known.fields_of-self.len % 16 + length known.args.bytes.now < 16 =
+      omega (known.filled.is, known.len-2.ensures.value, known.if-len-filled.is) in
+    known.end-self
+    ∙ short_by 16 mix_x64_128 (2 ^ 64) (known.fields_of-self.len % 16) (known.wrapping_add-len.result % 16)
+        known.wrapping_add-len.result known.fields_of-self.h known.fields_of-self.len known.fields_of-self.buffer
+        known.borrow-put.new known.args.bytes.now known.ranges-fields_of-self.self-buffer-length few (omega (len, few))
+        (known.put.ensures.value ∙ ap (λ n. pasted n known.fields_of-self.buffer known.args.bytes.now) known.filled.is)
+        len
+    ∙ ap (more_x64_128 known.args.bytes.now) (sym known.fields_of-self.is)
+
+pub x64_128-impl-HasherX64_128-write-put-2-requires {𝓁} : x64_128-impl-HasherX64_128-write-put-2-requires-goal {𝓁}
+x64_128-impl-HasherX64_128-write-put-2-requires known =
+    let left = left_by 16 mix_x64_128 known.if-filled-ne0.rest.now known.settle-h.result.1.now known.if-filled-ne0.h
+      known.settle-h.result.0 omega known.settle-h.ensures.value in
+    omega (left, known.ranges-if-filled-ne0.self-buffer-length)
+
+pub x64_128-impl-HasherX64_128-write-returns {𝓁} : x64_128-impl-HasherX64_128-write-returns-goal {𝓁}
+x64_128-impl-HasherX64_128-write-returns known =
+    let at : ℕ = known.fields_of-self.len % 16 in
+    let len : known.wrapping_add-len.result ≡ (known.fields_of-self.len + length known.args.bytes.now) % 2 ^ 64 =
+      omega (known.wrapping_add-len.ensures.value, known.len.ensures.value) in
+    let enough : 16 - at ≤ length known.args.bytes.now =
+      omega (known.filled.is, known.len-2.ensures.value, known.if-len-filled.is) in
+    let all : settle 16 mix_x64_128 known.if-filled-ne0.rest.now known.if-filled-ne0.h
+        ≡ settle 16 mix_x64_128 (take at known.fields_of-self.buffer ++ known.args.bytes.now) known.fields_of-self.h =
+      elim known.if-filled-ne0.branch [
+          inl way ↦
+            (λ i. settle 16 mix_x64_128 (way.rest-is i).now (way.h-is i))
+            ∙ filled_by 16 mix_x64_128 at known.fields_of-self.h way.mix-h.result known.fields_of-self.buffer
+                way.borrow-put-then-filled-ne0.new known.args.bytes.now way.split_at-first.result.0.now
+                way.split_at-first.result.1.now omega known.ranges-fields_of-self.self-buffer-length omega enough
+                (way.split_at-first.ensures.front ∙ ap (λ n. take (16 - n) known.args.bytes.now) known.filled.is)
+                (way.split_at-first.ensures.rest ∙ ap (λ n. drop (16 - n) known.args.bytes.now) known.filled.is)
+                (way.put-then-filled-ne0.ensures.value
+                  ∙ ap (λ n. pasted n known.fields_of-self.buffer way.split_at-first.result.0.now) known.filled.is)
+                way.mix-h.ensures.value
+        | inr way ↦
+            (λ i. settle 16 mix_x64_128 (way.rest-is i).now (way.h-is i))
+            ∙ ap (λ n. settle 16 mix_x64_128 (take n known.fields_of-self.buffer ++ known.args.bytes.now)
+                  known.fields_of-self.h)
+                (sym way.if-filled-ne0.is ∙ known.filled.is)
+        ] in
+    known.end-self
+    ∙ long_by 16 mix_x64_128 (2 ^ 64) at (known.wrapping_add-len.result % 16) known.wrapping_add-len.result
+        known.fields_of-self.h known.settle-h.result.0 known.fields_of-self.len known.fields_of-self.buffer
+        known.if-filled-ne0.self-buffer known.borrow-put-2.new known.args.bytes.now known.settle-h.result.1.now
+        known.ranges-fields_of-self.self-buffer-length omega (omega len) (known.settle-h.ensures.value ∙ all)
+        known.put-2.ensures.value len
+    ∙ ap (more_x64_128 known.args.bytes.now) (sym known.fields_of-self.is)
+
+pub x64_128-impl-HasherX64_128-finish-returns {𝓁} : x64_128-impl-HasherX64_128-finish-returns-goal {𝓁}
+unfolding digest_x64_128
+x64_128-impl-HasherX64_128-finish-returns known =
+    known.finalize.ensures.value
+    ∙ ap (λ it. out64 (finalize_x64_128 known.fields_of-self.len it))
+        (known.tail.ensures.value
+          ∙ ap (λ it. tail_x64_128 it known.fields_of-self.h) known.split_at-kept.ensures.front)
+    ∙ ap digest_x64_128 (sym known.fields_of-self.is)

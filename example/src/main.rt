@@ -1,0 +1,43 @@
+// Copyright 2026 The murmur3-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Hashes a key in two parts, picks a shard for a key, and proves something about both.
+
+#![targets("x86_64-linux")]
+
+use murmur3::{HasherX64_128, murmur3_32_of_slice, murmur3_x64_128_of_slice};
+
+ghost { from Rattle.murmur3.specs use murmur3_x64_128, murmur3_x86_32 };
+
+/// The hash of a key in two parts. The contract says that it's the one of the whole key, so the cut makes no
+/// difference.
+#[total]
+pub fn of_parts(seed: u32, head: &[u8], body: &[u8]) -> u128
+    ensures { result ≡ murmur3_x64_128 (head.now ++ body.now) seed }
+{
+    let mut hasher = HasherX64_128::new(seed);
+    hasher.write(head);
+    hasher.write(body);
+    hasher.finish()
+}
+
+/// Which of so many shards has a key.
+#[total]
+pub fn shard(key: &[u8], shards: u32) -> u32
+    requires { 0 < shards }
+    ensures which { result ≡ murmur3_x86_32 key.now 0 % shards }
+    ensures fits { result < shards }
+{
+    murmur3_32_of_slice(key, 0) % shards
+}
+
+#[unconfined]
+fn main() {
+    let whole = murmur3_x64_128_of_slice(b"hello world", 0);
+    println!("MurmurHash3_x64_128: {:032x}", whole);
+    assert!(of_parts(0, b"hello", b" world") == whole);
+
+    for key in [b"apple", b"grape", b"lemon"] {
+        println!("shard {}", shard(key, 8));
+    }
+}

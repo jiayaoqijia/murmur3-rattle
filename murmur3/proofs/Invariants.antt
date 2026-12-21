@@ -1,0 +1,29 @@
+-- Copyright 2026 The murmur3-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the loops keep: the rest of the bytes, from the words so far, ends where all of them end from the first words.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.murmur3.crate.given use x64_128-settle-given, x86_128-settle-given, x86_32-settle-given
+from Rattle.murmur3.specs use mix_x64_128, mix_x86_128, mix_x86_32, settle
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub x86_32-settle {𝓁} : x86_32-settle-given {𝓁, _}
+x86_32-settle = record {
+  loop-rest = λ now. settle 4 mix_x86_32 now.rest.now now.h ≡ settle 4 mix_x86_32 now.bytes.now now.args.h;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub x86_128-settle {𝓁} : x86_128-settle-given {𝓁, _}
+x86_128-settle = record {
+  loop-rest = λ now. settle 16 mix_x86_128 now.rest.now now.h ≡ settle 16 mix_x86_128 now.bytes.now now.args.h;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub x64_128-settle {𝓁} : x64_128-settle-given {𝓁, _}
+x64_128-settle = record {
+  loop-rest = λ now. settle 16 mix_x64_128 now.rest.now now.h ≡ settle 16 mix_x64_128 now.bytes.now now.args.h;
+  loop-rest-measure = λ now. length now.rest;
+}

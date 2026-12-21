@@ -1,0 +1,189 @@
+// Copyright 2026 The murmur3-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! MurmurHash3_x64_128: two words of 64 bits, and blocks of 16 bytes.
+
+use crate::words::{next64, put};
+use std::marker::Model;
+
+/// The two words. A contract sees them as `specs.Two`.
+#[derive(Clone, Copy)]
+struct Two {
+    h1: u64,
+    h2: u64,
+}
+
+impl Model for Two {
+    ghost Value = { specs.Two };
+    ghost Two = { λ h1 h2. record { h1 = h1; h2 = h2 } };
+}
+
+#[inline(always)]
+fn fmix64(k: u64) -> u64
+    ensures { result ≡ specs.fmix64 k }
+{
+    let k1 = k ^ (k >> 33);
+    let k2 = k1.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    let k3 = k2 ^ (k2 >> 33);
+    let k4 = k3.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    k4 ^ (k4 >> 33)
+}
+
+#[inline(always)]
+fn stir1(k1: u64) -> u64
+    ensures { result ≡ specs.stir1_x64_128 k1 }
+{
+    k1.wrapping_mul(0x87c3_7b91_1142_53d5).rotate_left(31).wrapping_mul(0x4cf5_ad43_2745_937f)
+}
+
+#[inline(always)]
+fn stir2(k2: u64) -> u64
+    ensures { result ≡ specs.stir2_x64_128 k2 }
+{
+    k2.wrapping_mul(0x4cf5_ad43_2745_937f).rotate_left(33).wrapping_mul(0x87c3_7b91_1142_53d5)
+}
+
+/// `h1 * 5 + 0x52dce729`. The number in the code is that one divided by 5, modulo 2^64, and adding it first takes the
+/// processor less time.
+#[inline(always)]
+fn times5_1(h1: u64) -> u64
+    ensures { result ≡ specs.add64 (specs.mul64 h1 5) 0x52dce729 }
+{
+    h1.wrapping_add(0x3333_3333_43c5_c7d5).wrapping_mul(5)
+}
+
+/// `h2 * 5 + 0x38495ab5`, in the same way.
+#[inline(always)]
+fn times5_2(h2: u64) -> u64
+    ensures { result ≡ specs.add64 (specs.mul64 h2 5) 0x38495ab5 }
+{
+    h2.wrapping_add(0x0000_0000_0b41_def1).wrapping_mul(5)
+}
+
+/// The two words of a block or of a tail. Bytes that aren't there count as 0.
+#[inline(always)]
+fn load(bytes: &[u8]) -> (u64, u64)
+    ensures { result ≡ (specs.getblock64 0 bytes.now, specs.getblock64 1 bytes.now) }
+{
+    let (k1, rest) = next64(bytes);
+    let (k2, _) = next64(rest);
+    (k1, k2)
+}
+
+/// One block.
+#[inline(always)]
+fn mix(h: Two, block: &[u8; 16]) -> Two
+    ensures { result ≡ specs.mix_x64_128 block.now h }
+{
+    let (k1, k2) = load(block);
+    let h1 = times5_1((h.h1 ^ stir1(k1)).rotate_left(27).wrapping_add(h.h2));
+    let h2 = times5_2((h.h2 ^ stir2(k2)).rotate_left(31).wrapping_add(h1));
+    Two { h1, h2 }
+}
+
+/// The bytes after the last block.
+#[inline(always)]
+fn tail(h: Two, tail: &[u8]) -> Two
+    ensures { result ≡ specs.tail_x64_128 tail.now h }
+{
+    let (k1, k2) = load(tail);
+    Two { h1: h.h1 ^ stir1(k1), h2: h.h2 ^ stir2(k2) }
+}
+
+#[inline(always)]
+fn spread(h: Two) -> Two
+    ensures { result ≡ specs.spread_x64_128 h }
+{
+    let h1 = h.h1.wrapping_add(h.h2);
+    Two { h1, h2: h.h2.wrapping_add(h1) }
+}
+
+#[inline(always)]
+fn finalize(len: u64, h: Two) -> u128
+    ensures { result ≡ specs.out64 (specs.finalize_x64_128 len h) }
+{
+    let a = spread(Two { h1: h.h1 ^ len, h2: h.h2 ^ len });
+    let b = spread(Two { h1: fmix64(a.h1), h2: fmix64(a.h2) });
+    b.h1 as u128 + ((b.h2 as u128) << 64)
+}
+
+/// Takes all whole blocks, and gives the words after them and the bytes that are left.
+#[inline(always)]
+fn settle(h: Two, bytes: &[u8]) -> (Two, &[u8])
+    ensures { record { h = result.0; rest = result.1.now } ≡ specs.settle 16 specs.mix_x64_128 bytes.now h }
+{
+    let mut h = h;
+    let mut rest = bytes;
+    while let Some((block, others)) = rest.split_first_chunk::<16>() {
+        h = mix(h, block);
+        rest = others;
+    }
+    (h, rest)
+}
+
+/// The hash of a slice.
+#[inline]
+pub fn murmur3_x64_128_of_slice(source: &[u8], seed: u32) -> u128
+    ensures { result ≡ specs.murmur3_x64_128 source.now seed }
+{
+    let (h, rest) = settle(Two { h1: seed as u64, h2: seed as u64 }, source);
+    finalize(source.len() as u64, tail(h, rest))
+}
+
+/// MurmurHash3_x64_128 of input that comes in pieces. A contract sees it as `specs.Held`.
+#[derive(Clone, Copy)]
+pub struct HasherX64_128 {
+    h: Two,
+    /// The bytes since the last whole block are at its start, and there are `len % 16` of them.
+    buffer: [u8; 16],
+    /// How many bytes came so far, modulo 2^64.
+    len: u64,
+}
+
+impl Model for HasherX64_128 {
+    ghost Value = { specs.Held specs.Two };
+    ghost HasherX64_128 = { λ h buffer len. record { h = h; kept = take (len % 16) buffer; len = len } };
+}
+
+impl HasherX64_128 {
+    /// A hasher that got nothing yet.
+    #[inline]
+    pub fn new(seed: u32) -> HasherX64_128
+        ensures { result ≡ specs.new_x64_128 seed }
+    {
+        HasherX64_128 { h: Two { h1: seed as u64, h2: seed as u64 }, buffer: [0; 16], len: 0 }
+    }
+
+    /// Adds bytes to the input. Where it is cut makes no difference.
+    #[inline]
+    pub fn write(&mut self, bytes: &[u8])
+        ensures { self.new ≡ specs.more_x64_128 bytes.now self.old }
+    {
+        let filled = (self.len % 16) as usize;
+        self.len = self.len.wrapping_add(bytes.len() as u64);
+        if bytes.len() < 16 - filled {
+            put(&mut self.buffer, filled, bytes);
+            return;
+        }
+        let mut h = self.h;
+        let mut rest = bytes;
+        if filled != 0 {
+            let (first, others) = bytes.split_at(16 - filled);
+            put(&mut self.buffer, filled, first);
+            h = mix(h, &self.buffer);
+            rest = others;
+        }
+        let (h, rest) = settle(h, rest);
+        self.h = h;
+        put(&mut self.buffer, 0, rest);
+    }
+
+    /// The hash of all bytes so far. The hasher stays as it is, so more can follow.
+    #[inline]
+    pub fn finish(&self) -> u128
+        ensures { result ≡ specs.digest_x64_128 self.now }
+    {
+        let kept = self.buffer.split_at((self.len % 16) as usize).0;
+        finalize(self.len, tail(self.h, kept))
+    }
+}

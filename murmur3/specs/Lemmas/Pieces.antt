@@ -1,0 +1,118 @@
+-- Copyright 2026 The murmur3-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A hasher that is new and gets a key in pieces gives the hash of the whole key.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.murmur3.specs.Murmur3 use
+    Four, Two, body, finalize_x64_128, finalize_x86_128, finalize_x86_32, mix_x64_128, mix_x86_128, mix_x86_32,
+    murmur3_x64_128, murmur3_x86_128, murmur3_x86_32
+from Rattle.murmur3.specs.Stream use
+    Held, Settled, digest_x64_128, digest_x86_128, digest_x86_32, more, more_x64_128, more_x86_128, more_x86_32,
+    new_x64_128, new_x86_128, new_x86_32, settle
+from native.Decide use dec_lt
+from native.List use drop, drop-append_of_le, drop-drop, length, length-append, length-drop, take, take-append_of_le
+from native.Nat use div-eq-sub-div, div-eq_of_lt
+from std.List use List, [], append_assoc, ◌++◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Whole blocks
+
+mod _ {H : Type 0} (size : ℕ) (mix : List ℕ → H → H) where
+  -- Too few bytes for a block are all kept.
+  pub settle-few : (bytes : List ℕ) (h : H)
+      → length bytes < size
+      → settle size mix bytes h ≡ record { h = h; rest = bytes }
+  unfolding body settle
+  settle-few bytes h few =
+      let none : length bytes / size ≡ 0 = div-eq_of_lt few in
+      let start : 0 * size ≡ 0 = omega in
+      ap (λ n. record { h = body size mix n bytes h; rest = drop (n * size) bytes }) none
+      ∙ ap (λ k. record { h = h; rest = drop k bytes }) start
+
+  -- The first block
+  pub settle-block : (bytes : List ℕ) (h : H)
+      → 0 < size
+      → size ≤ length bytes
+      → settle size mix bytes h ≡ settle size mix (drop size bytes) (mix (take size bytes) h)
+  unfolding body settle
+  settle-block bytes h some enough =
+      let n : ℕ = length (drop size bytes) / size in
+      let one_less : length bytes / size ≡ suc n =
+        div-eq-sub-div some enough ∙ omega (ap (λ k. k / size) (length-drop size bytes)) in
+      let place : suc n * size ≡ size + n * size = omega in
+      ap (λ k. record { h = body size mix k bytes h; rest = drop (k * size) bytes }) one_less
+      ∙ ap (λ it. record { h = body size mix n (drop size bytes) (mix (take size bytes) h); rest = it })
+          (ap (λ k. drop k bytes) place ∙ sym (drop-drop (n * size) size bytes))
+
+  settle-append-in : (fuel : ℕ) (xs ys : List ℕ) (h : H)
+      → 0 < size
+      → length xs < fuel
+      → settle size mix (xs ++ ys) h
+      ≡ settle size mix ((settle size mix xs h).rest ++ ys) (settle size mix xs h).h
+  settle-append-in zero xs ys h some enough = absurd omega
+  settle-append-in (suc fuel) xs ys h some enough = elim (dec_lt (length xs) size) [
+      yes few ↦
+        ap (λ (it : Settled H). settle size mix (it.rest ++ ys) it.h) (sym (settle-few xs h few))
+    | no many ↦
+        let block : size ≤ length xs = omega in
+        let all : size ≤ length (xs ++ ys) = omega (length-append xs ys) in
+        let next : H = mix (take size xs) h in
+        settle-block (xs ++ ys) h some all
+        ∙ ap (λ it. settle size mix it (mix (take size (xs ++ ys)) h)) (drop-append_of_le size xs ys block)
+        ∙ ap (λ it. settle size mix (drop size xs ++ ys) (mix it h)) (take-append_of_le size xs ys block)
+        ∙ settle-append-in fuel (drop size xs) ys next some (omega (length-drop size xs))
+        ∙ ap (λ (it : Settled H). settle size mix (it.rest ++ ys) it.h) (sym (settle-block xs h some block))
+    ]
+
+  -- What was kept goes in front of the next bytes.
+  pub settle-append : (xs ys : List ℕ) (h : H)
+      → 0 < size
+      → settle size mix (xs ++ ys) h
+      ≡ settle size mix ((settle size mix xs h).rest ++ ys) (settle size mix xs h).h
+  settle-append xs ys h some = settle-append-in (suc (length xs)) xs ys h some omega
+
+  -- Two pieces are one.
+  more-append : (modulus : ℕ) (xs ys : List ℕ) (s : Held H)
+      → 0 < size
+      → ((s.len + length xs) % modulus + length ys) % modulus ≡ (s.len + length (xs ++ ys)) % modulus
+      → more size mix modulus ys (more size mix modulus xs s) ≡ more size mix modulus (xs ++ ys) s
+  unfolding more
+  more-append modulus xs ys s some lengths =
+      let all : settle size mix ((settle size mix (s.kept ++ xs) s.h).rest ++ ys) (settle size mix (s.kept ++ xs) s.h).h
+          ≡ settle size mix (s.kept ++ (xs ++ ys)) s.h =
+        sym (settle-append (s.kept ++ xs) ys s.h some)
+        ∙ ap (λ it. settle size mix it s.h) (append_assoc s.kept xs ys) in
+      λ i. record { h = (all i).h; kept = (all i).rest; len = lengths i }
+
+pub more_x86_32-append : (xs ys : List ℕ) (s : Held ℕ)
+    → more_x86_32 ys (more_x86_32 xs s) ≡ more_x86_32 (xs ++ ys) s
+more_x86_32-append xs ys s = more-append 4 mix_x86_32 (2 ^ 32) xs ys s omega (omega (length-append xs ys))
+
+pub more_x86_128-append : (xs ys : List ℕ) (s : Held Four)
+    → more_x86_128 ys (more_x86_128 xs s) ≡ more_x86_128 (xs ++ ys) s
+more_x86_128-append xs ys s = more-append 16 mix_x86_128 (2 ^ 32) xs ys s omega (omega (length-append xs ys))
+
+pub more_x64_128-append : (xs ys : List ℕ) (s : Held Two)
+    → more_x64_128 ys (more_x64_128 xs s) ≡ more_x64_128 (xs ++ ys) s
+more_x64_128-append xs ys s = more-append 16 mix_x64_128 (2 ^ 64) xs ys s omega (omega (length-append xs ys))
+
+-- ---- A new hasher gives the reference's hash
+
+pub digest_x86_32-new : (key : List ℕ) (seed : ℕ)
+    → digest_x86_32 (more_x86_32 key (new_x86_32 seed)) ≡ murmur3_x86_32 key seed
+unfolding digest_x86_32 finalize_x86_32 more murmur3_x86_32 settle
+digest_x86_32-new key seed =
+    let len : (0 + length key) % 2 ^ 32 % 2 ^ 32 ≡ length key % 2 ^ 32 = omega in rw len refl
+
+pub digest_x86_128-new : (key : List ℕ) (seed : ℕ)
+    → digest_x86_128 (more_x86_128 key (new_x86_128 seed)) ≡ murmur3_x86_128 key seed
+unfolding digest_x86_128 finalize_x86_128 more murmur3_x86_128 settle
+digest_x86_128-new key seed =
+    let len : (0 + length key) % 2 ^ 32 % 2 ^ 32 ≡ length key % 2 ^ 32 = omega in rw len refl
+
+pub digest_x64_128-new : (key : List ℕ) (seed : ℕ)
+    → digest_x64_128 (more_x64_128 key (new_x64_128 seed)) ≡ murmur3_x64_128 key seed
+unfolding digest_x64_128 finalize_x64_128 more murmur3_x64_128 settle
+digest_x64_128-new key seed =
+    let len : (0 + length key) % 2 ^ 64 % 2 ^ 64 ≡ length key % 2 ^ 64 = omega in rw len refl

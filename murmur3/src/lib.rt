@@ -1,0 +1,19 @@
+// Copyright 2026 The murmur3-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! MurmurHash3, with the interface of the Rust crate `murmur3` for slices.
+//!
+//! It turns bytes and a seed of 32 bits into a hash of 32 or 128 bits. It is no cryptographic hash: anybody can make
+//! inputs with the same hash, whatever the seed is.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod words;
+mod x64_128;
+mod x86_128;
+mod x86_32;
+
+pub use x64_128::{HasherX64_128, murmur3_x64_128_of_slice};
+pub use x86_128::{HasherX86_128, murmur3_x86_128_of_slice};
+pub use x86_32::{Hasher32, murmur3_32_of_slice};

@@ -1,0 +1,9 @@
+-- Copyright 2026 The murmur3-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- That a hasher gives the reference's hash, however the input is cut, and that the finalization loses nothing.
+
+pub mod Finalization
+pub mod Pieces
+pub from Finalization use *
+pub from Pieces use *

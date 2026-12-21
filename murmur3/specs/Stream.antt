@@ -1,0 +1,66 @@
+-- Copyright 2026 The murmur3-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a hasher holds between two pieces of its input. The reference code has no such thing. `Lemmas/Pieces.antt`
+-- proves that a new hasher which gets a key in any number of pieces gives the hash of `Murmur3.antt`.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from Rattle.murmur3.specs.Murmur3 use
+    Four, Two, body, finalize_x64_128, finalize_x86_128, finalize_x86_32, mix_x64_128, mix_x86_128, mix_x86_32, out32,
+    out64, tail_x64_128, tail_x86_128, tail_x86_32
+from native.List use drop, length
+from std.List use List, [], ◌++◌
+
+-- The words after all whole blocks, the bytes since the last one, and the number of all bytes, modulo 2 ^ 32 or 2 ^ 64
+pub record Held (H : Type 0) : Type 0 where
+  pub h : H
+  pub kept : List ℕ
+  pub len : ℕ
+
+-- All whole blocks of some bytes go into the words, and the rest is kept.
+pub record Settled (H : Type 0) : Type 0 where
+  pub h : H
+  pub rest : List ℕ
+
+unfoldable pub settle : {H : Type 0} (size : ℕ) (mix : List ℕ → H → H) → List ℕ → H → Settled H
+settle size mix bytes h =
+    let nblocks : ℕ = length bytes / size in
+    record { h = body size mix nblocks bytes h; rest = drop (nblocks * size) bytes }
+
+-- The hasher after these bytes
+unfoldable pub more : {H : Type 0} (size : ℕ) (mix : List ℕ → H → H) (modulus : ℕ) → List ℕ → Held H → Held H
+more size mix modulus bytes s =
+    let all : Settled _ = settle size mix (s.kept ++ bytes) s.h in
+    record { h = all.h; kept = all.rest; len = (s.len + length bytes) % modulus }
+
+abbrev pub fresh : {H : Type 0} → H → Held H
+fresh h = record { h = h; kept = []; len = 0 }
+
+-- ---- The three hashers: new, after more bytes, and the hash that they give
+
+abbrev pub new_x86_32 : (seed : ℕ) → Held ℕ
+new_x86_32 seed = fresh seed
+
+abbrev pub more_x86_32 : List ℕ → Held ℕ → Held ℕ
+more_x86_32 = more 4 mix_x86_32 (2 ^ 32)
+
+unfoldable pub digest_x86_32 : Held ℕ → ℕ
+digest_x86_32 s = finalize_x86_32 s.len (tail_x86_32 s.kept s.h)
+
+abbrev pub new_x86_128 : (seed : ℕ) → Held Four
+new_x86_128 seed = fresh (record { h1 = seed; h2 = seed; h3 = seed; h4 = seed })
+
+abbrev pub more_x86_128 : List ℕ → Held Four → Held Four
+more_x86_128 = more 16 mix_x86_128 (2 ^ 32)
+
+unfoldable pub digest_x86_128 : Held Four → ℕ
+digest_x86_128 s = out32 (finalize_x86_128 s.len (tail_x86_128 s.kept s.h))
+
+abbrev pub new_x64_128 : (seed : ℕ) → Held Two
+new_x64_128 seed = fresh (record { h1 = seed; h2 = seed })
+
+abbrev pub more_x64_128 : List ℕ → Held Two → Held Two
+more_x64_128 = more 16 mix_x64_128 (2 ^ 64)
+
+unfoldable pub digest_x64_128 : Held Two → ℕ
+digest_x64_128 s = out64 (finalize_x64_128 s.len (tail_x64_128 s.kept s.h))

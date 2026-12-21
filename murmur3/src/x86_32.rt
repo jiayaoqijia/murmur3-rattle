@@ -1,0 +1,138 @@
+// Copyright 2026 The murmur3-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! MurmurHash3_x86_32: one word of 32 bits, and blocks of 4 bytes.
+
+use crate::words::{next32, put};
+use std::marker::Model;
+
+#[inline(always)]
+pub(crate) fn fmix32(h: u32) -> u32
+    ensures { result ≡ specs.fmix32 h }
+{
+    let h1 = h ^ (h >> 16);
+    let h2 = h1.wrapping_mul(0x85eb_ca6b);
+    let h3 = h2 ^ (h2 >> 13);
+    let h4 = h3.wrapping_mul(0xc2b2_ae35);
+    h4 ^ (h4 >> 16)
+}
+
+#[inline(always)]
+fn stir(k1: u32) -> u32
+    ensures { result ≡ specs.stir_x86_32 k1 }
+{
+    k1.wrapping_mul(0xcc9e_2d51).rotate_left(15).wrapping_mul(0x1b87_3593)
+}
+
+/// `h1 * 5 + 0xe6546b64`. The number in the code is that one divided by 5, modulo 2^32, and adding it first takes the
+/// processor less time.
+#[inline(always)]
+fn times5(h1: u32) -> u32
+    ensures { result ≡ specs.add32 (specs.mul32 h1 5) 0xe6546b64 }
+{
+    h1.wrapping_add(0xfadd_af14).wrapping_mul(5)
+}
+
+/// One block.
+#[inline(always)]
+fn mix(h1: u32, block: &[u8; 4]) -> u32
+    ensures { result ≡ specs.mix_x86_32 block.now h1 }
+{
+    times5((h1 ^ stir(next32(block).0)).rotate_left(13))
+}
+
+/// The bytes after the last block.
+#[inline(always)]
+fn tail(h1: u32, tail: &[u8]) -> u32
+    ensures { result ≡ specs.tail_x86_32 tail.now h1 }
+{
+    h1 ^ stir(next32(tail).0)
+}
+
+#[inline(always)]
+fn finalize(len: u32, h1: u32) -> u32
+    ensures { result ≡ specs.finalize_x86_32 len h1 }
+{
+    fmix32(h1 ^ len)
+}
+
+/// Takes all whole blocks, and gives the words after them and the bytes that are left.
+#[inline(always)]
+fn settle(h: u32, bytes: &[u8]) -> (u32, &[u8])
+    ensures { record { h = result.0; rest = result.1.now } ≡ specs.settle 4 specs.mix_x86_32 bytes.now h }
+{
+    let mut h = h;
+    let mut rest = bytes;
+    while let Some((block, others)) = rest.split_first_chunk::<4>() {
+        h = mix(h, block);
+        rest = others;
+    }
+    (h, rest)
+}
+
+/// The hash of a slice.
+#[inline]
+pub fn murmur3_32_of_slice(source: &[u8], seed: u32) -> u32
+    ensures { result ≡ specs.murmur3_x86_32 source.now seed }
+{
+    let (h, rest) = settle(seed, source);
+    finalize((source.len() % 0x1_0000_0000) as u32, tail(h, rest))
+}
+
+/// MurmurHash3_x86_32 of input that comes in pieces. A contract sees it as `specs.Held`.
+#[derive(Clone, Copy)]
+pub struct Hasher32 {
+    h: u32,
+    /// The bytes since the last whole block are at its start, and there are `len % 4` of them.
+    buffer: [u8; 4],
+    /// How many bytes came so far, modulo 2^32.
+    len: u32,
+}
+
+impl Model for Hasher32 {
+    ghost Value = { specs.Held ℕ };
+    ghost Hasher32 = { λ h buffer len. record { h = h; kept = take (len % 4) buffer; len = len } };
+}
+
+impl Hasher32 {
+    /// A hasher that got nothing yet.
+    #[inline]
+    pub fn new(seed: u32) -> Hasher32
+        ensures { result ≡ specs.new_x86_32 seed }
+    {
+        Hasher32 { h: seed, buffer: [0; 4], len: 0 }
+    }
+
+    /// Adds bytes to the input. Where it is cut makes no difference.
+    #[inline]
+    pub fn write(&mut self, bytes: &[u8])
+        ensures { self.new ≡ specs.more_x86_32 bytes.now self.old }
+    {
+        let filled = (self.len % 4) as usize;
+        self.len = self.len.wrapping_add((bytes.len() % 0x1_0000_0000) as u32);
+        if bytes.len() < 4 - filled {
+            put(&mut self.buffer, filled, bytes);
+            return;
+        }
+        let mut h = self.h;
+        let mut rest = bytes;
+        if filled != 0 {
+            let (first, others) = bytes.split_at(4 - filled);
+            put(&mut self.buffer, filled, first);
+            h = mix(h, &self.buffer);
+            rest = others;
+        }
+        let (h, rest) = settle(h, rest);
+        self.h = h;
+        put(&mut self.buffer, 0, rest);
+    }
+
+    /// The hash of all bytes so far. The hasher stays as it is, so more can follow.
+    #[inline]
+    pub fn finish(&self) -> u32
+        ensures { result ≡ specs.digest_x86_32 self.now }
+    {
+        let kept = self.buffer.split_at((self.len % 4) as usize).0;
+        finalize(self.len, tail(self.h, kept))
+    }
+}

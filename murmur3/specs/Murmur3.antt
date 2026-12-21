@@ -1,0 +1,212 @@
+-- Copyright 2026 The murmur3-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- MurmurHash3, as Austin Appleby's reference code computes it: `src/MurmurHash3.cpp` in
+-- https://github.com/aappleby/smhasher, which is in the public domain. The names here are those of that code. A word is
+-- a number below 2 ^ 32 or 2 ^ 64, and `key` is a list of bytes.
+--
+-- This file is all that a reader has to compare with the reference.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from native.List use drop, length, take
+from std.List use List
+
+-- ---- Operations of C on `uint32_t` and `uint64_t`
+
+abbrev pub add32 : ℕ → ℕ → ℕ
+add32 x y = (x + y) % 2 ^ 32
+
+abbrev pub mul32 : ℕ → ℕ → ℕ
+mul32 x y = x * y % 2 ^ 32
+
+-- `(x << r) | (x >> (32 - r))`
+abbrev pub rotl32 : (x r : ℕ) → ℕ
+rotl32 x r = (x * 2 ^ r + x / 2 ^ (32 - r)) % 2 ^ 32
+
+abbrev pub add64 : ℕ → ℕ → ℕ
+add64 x y = (x + y) % 2 ^ 64
+
+abbrev pub mul64 : ℕ → ℕ → ℕ
+mul64 x y = x * y % 2 ^ 64
+
+abbrev pub rotl64 : (x r : ℕ) → ℕ
+rotl64 x r = (x * 2 ^ r + x / 2 ^ (64 - r)) % 2 ^ 64
+
+-- ---- Block read
+--
+-- The word number `i` of some bytes, the lowest byte first. Bytes that aren't there count as 0, which is what the
+-- `switch` of the reference makes of a tail.
+
+abbrev pub getblock32 : (i : ℕ) → List ℕ → ℕ
+getblock32 i bytes = of_little_endian (take 4 (drop (4 * i) bytes))
+
+abbrev pub getblock64 : (i : ℕ) → List ℕ → ℕ
+getblock64 i bytes = of_little_endian (take 8 (drop (8 * i) bytes))
+
+-- ---- Finalization mix
+
+unfoldable pub fmix32 : ℕ → ℕ
+fmix32 h =
+    let h1 : ℕ = bit_xor h (h / 2 ^ 16) in
+    let h2 : ℕ = mul32 h1 0x85ebca6b in
+    let h3 : ℕ = bit_xor h2 (h2 / 2 ^ 13) in
+    let h4 : ℕ = mul32 h3 0xc2b2ae35 in
+    bit_xor h4 (h4 / 2 ^ 16)
+
+unfoldable pub fmix64 : ℕ → ℕ
+fmix64 k =
+    let k1 : ℕ = bit_xor k (k / 2 ^ 33) in
+    let k2 : ℕ = mul64 k1 0xff51afd7ed558ccd in
+    let k3 : ℕ = bit_xor k2 (k2 / 2 ^ 33) in
+    let k4 : ℕ = mul64 k3 0xc4ceb9fe1a85ec53 in
+    bit_xor k4 (k4 / 2 ^ 33)
+
+-- ---- The loop over the blocks, which is the same for all three: `mix` gets one block of `size` bytes after the other.
+
+unfoldable pub body : {H : Type 0} (size : ℕ) (mix : List ℕ → H → H) (nblocks : ℕ) → List ℕ → H → H
+body size mix zero _ h = h
+body size mix (suc n) key h = body size mix n (drop size key) (mix (take size key) h)
+
+-- ---- MurmurHash3_x86_32
+
+-- `k1 *= c1; k1 = ROTL32(k1,15); k1 *= c2;`
+unfoldable pub stir_x86_32 : ℕ → ℕ
+stir_x86_32 k1 = mul32 (rotl32 (mul32 k1 0xcc9e2d51) 15) 0x1b873593
+
+unfoldable pub mix_x86_32 : List ℕ → ℕ → ℕ
+mix_x86_32 block h1 =
+    let k1 : ℕ = getblock32 0 block in
+    add32 (mul32 (rotl32 (bit_xor h1 (stir_x86_32 k1)) 13) 5) 0xe6546b64
+
+unfoldable pub tail_x86_32 : List ℕ → ℕ → ℕ
+tail_x86_32 tail h1 = bit_xor h1 (stir_x86_32 (getblock32 0 tail))
+
+unfoldable pub finalize_x86_32 : (len : ℕ) → ℕ → ℕ
+finalize_x86_32 len h1 = fmix32 (bit_xor h1 (len % 2 ^ 32))
+
+unfoldable pub murmur3_x86_32 : (key : List ℕ) (seed : ℕ) → ℕ
+murmur3_x86_32 key seed =
+    let nblocks : ℕ = length key / 4 in
+    finalize_x86_32 (length key) (tail_x86_32 (drop (nblocks * 4) key) (body 4 mix_x86_32 nblocks key seed))
+
+-- ---- MurmurHash3_x86_128
+
+pub record Four : Type 0 where
+  pub h1 : ℕ
+  pub h2 : ℕ
+  pub h3 : ℕ
+  pub h4 : ℕ
+
+-- `k1 *= c1; k1 = ROTL32(k1,15); k1 *= c2;`, and so on
+unfoldable pub stir1_x86_128 : ℕ → ℕ
+stir1_x86_128 k1 = mul32 (rotl32 (mul32 k1 0x239b961b) 15) 0xab0e9789
+
+unfoldable pub stir2_x86_128 : ℕ → ℕ
+stir2_x86_128 k2 = mul32 (rotl32 (mul32 k2 0xab0e9789) 16) 0x38b34ae5
+
+unfoldable pub stir3_x86_128 : ℕ → ℕ
+stir3_x86_128 k3 = mul32 (rotl32 (mul32 k3 0x38b34ae5) 17) 0xa1e38b93
+
+unfoldable pub stir4_x86_128 : ℕ → ℕ
+stir4_x86_128 k4 = mul32 (rotl32 (mul32 k4 0xa1e38b93) 18) 0x239b961b
+
+unfoldable pub mix_x86_128 : List ℕ → Four → Four
+mix_x86_128 block h =
+    let k1 : ℕ = getblock32 0 block in
+    let k2 : ℕ = getblock32 1 block in
+    let k3 : ℕ = getblock32 2 block in
+    let k4 : ℕ = getblock32 3 block in
+    let h1 : ℕ = add32 (mul32 (add32 (rotl32 (bit_xor h.h1 (stir1_x86_128 k1)) 19) h.h2) 5) 0x561ccd1b in
+    let h2 : ℕ = add32 (mul32 (add32 (rotl32 (bit_xor h.h2 (stir2_x86_128 k2)) 17) h.h3) 5) 0x0bcaa747 in
+    let h3 : ℕ = add32 (mul32 (add32 (rotl32 (bit_xor h.h3 (stir3_x86_128 k3)) 15) h.h4) 5) 0x96cd1c35 in
+    let h4 : ℕ = add32 (mul32 (add32 (rotl32 (bit_xor h.h4 (stir4_x86_128 k4)) 13) h1) 5) 0x32ac3b17 in
+    record { h1 = h1; h2 = h2; h3 = h3; h4 = h4 }
+
+unfoldable pub tail_x86_128 : List ℕ → Four → Four
+tail_x86_128 tail h = record {
+  h1 = bit_xor h.h1 (stir1_x86_128 (getblock32 0 tail));
+  h2 = bit_xor h.h2 (stir2_x86_128 (getblock32 1 tail));
+  h3 = bit_xor h.h3 (stir3_x86_128 (getblock32 2 tail));
+  h4 = bit_xor h.h4 (stir4_x86_128 (getblock32 3 tail));
+}
+
+-- `h1 += h2; h1 += h3; h1 += h4; h2 += h1; h3 += h1; h4 += h1;`
+unfoldable pub spread_x86_128 : Four → Four
+spread_x86_128 h =
+    let h1 : ℕ = add32 (add32 (add32 h.h1 h.h2) h.h3) h.h4 in
+    record { h1 = h1; h2 = add32 h.h2 h1; h3 = add32 h.h3 h1; h4 = add32 h.h4 h1 }
+
+abbrev pub fmix_each32 : Four → Four
+fmix_each32 h = record { h1 = fmix32 h.h1; h2 = fmix32 h.h2; h3 = fmix32 h.h3; h4 = fmix32 h.h4 }
+
+abbrev pub with_length32 : (len : ℕ) → Four → Four
+with_length32 len h = record {
+  h1 = bit_xor h.h1 (len % 2 ^ 32);
+  h2 = bit_xor h.h2 (len % 2 ^ 32);
+  h3 = bit_xor h.h3 (len % 2 ^ 32);
+  h4 = bit_xor h.h4 (len % 2 ^ 32);
+}
+
+unfoldable pub finalize_x86_128 : (len : ℕ) → Four → Four
+finalize_x86_128 len h = spread_x86_128 (fmix_each32 (spread_x86_128 (with_length32 len h)))
+
+-- The four words as one number of 128 bits, `h1` lowest, so its bytes are those that the reference writes to `out`
+abbrev pub out32 : Four → ℕ
+out32 h = h.h1 + h.h2 * 2 ^ 32 + h.h3 * 2 ^ 64 + h.h4 * 2 ^ 96
+
+unfoldable pub murmur3_x86_128 : (key : List ℕ) (seed : ℕ) → ℕ
+murmur3_x86_128 key seed =
+    let nblocks : ℕ = length key / 16 in
+    let start : Four = record { h1 = seed; h2 = seed; h3 = seed; h4 = seed } in
+    out32
+      (finalize_x86_128 (length key) (tail_x86_128 (drop (nblocks * 16) key) (body 16 mix_x86_128 nblocks key start)))
+
+-- ---- MurmurHash3_x64_128
+
+pub record Two : Type 0 where
+  pub h1 : ℕ
+  pub h2 : ℕ
+
+unfoldable pub stir1_x64_128 : ℕ → ℕ
+stir1_x64_128 k1 = mul64 (rotl64 (mul64 k1 0x87c37b91114253d5) 31) 0x4cf5ad432745937f
+
+unfoldable pub stir2_x64_128 : ℕ → ℕ
+stir2_x64_128 k2 = mul64 (rotl64 (mul64 k2 0x4cf5ad432745937f) 33) 0x87c37b91114253d5
+
+unfoldable pub mix_x64_128 : List ℕ → Two → Two
+mix_x64_128 block h =
+    let k1 : ℕ = getblock64 0 block in
+    let k2 : ℕ = getblock64 1 block in
+    let h1 : ℕ = add64 (mul64 (add64 (rotl64 (bit_xor h.h1 (stir1_x64_128 k1)) 27) h.h2) 5) 0x52dce729 in
+    let h2 : ℕ = add64 (mul64 (add64 (rotl64 (bit_xor h.h2 (stir2_x64_128 k2)) 31) h1) 5) 0x38495ab5 in
+    record { h1 = h1; h2 = h2 }
+
+unfoldable pub tail_x64_128 : List ℕ → Two → Two
+tail_x64_128 tail h = record {
+  h1 = bit_xor h.h1 (stir1_x64_128 (getblock64 0 tail));
+  h2 = bit_xor h.h2 (stir2_x64_128 (getblock64 1 tail));
+}
+
+-- `h1 += h2; h2 += h1;`
+unfoldable pub spread_x64_128 : Two → Two
+spread_x64_128 h = let h1 : ℕ = add64 h.h1 h.h2 in record { h1 = h1; h2 = add64 h.h2 h1 }
+
+abbrev pub fmix_each64 : Two → Two
+fmix_each64 h = record { h1 = fmix64 h.h1; h2 = fmix64 h.h2 }
+
+abbrev pub with_length64 : (len : ℕ) → Two → Two
+with_length64 len h = record { h1 = bit_xor h.h1 (len % 2 ^ 64); h2 = bit_xor h.h2 (len % 2 ^ 64) }
+
+unfoldable pub finalize_x64_128 : (len : ℕ) → Two → Two
+finalize_x64_128 len h = spread_x64_128 (fmix_each64 (spread_x64_128 (with_length64 len h)))
+
+abbrev pub out64 : Two → ℕ
+out64 h = h.h1 + h.h2 * 2 ^ 64
+
+unfoldable pub murmur3_x64_128 : (key : List ℕ) (seed : ℕ) → ℕ
+murmur3_x64_128 key seed =
+    let nblocks : ℕ = length key / 16 in
+    let start : Two = record { h1 = seed; h2 = seed } in
+    out64
+      (finalize_x64_128 (length key) (tail_x64_128 (drop (nblocks * 16) key) (body 16 mix_x64_128 nblocks key start)))

@@ -1,0 +1,15 @@
+{
+  "name": "murmur3-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use murmur3-rattle, the hash functions MurmurHash3 x86_32, x86_128 and x64_128 with proofs, for Rattle.",
+  "plugins": [
+    {
+      "name": "murmur3-rattle",
+      "source": "./",
+      "description": "Use murmur3-rattle, the hash functions MurmurHash3 x86_32, x86_128 and x64_128 with proofs, for Rattle."
+    }
+  ]
+}

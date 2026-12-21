@@ -1,0 +1,52 @@
+-- Copyright 2026 The murmur3-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Known hashes, to check the definitions themselves. The proof checker computes them.
+
+from Prim.Native.Nat use ℕ
+from Rattle.murmur3.specs.Murmur3 use
+    body, finalize_x64_128, finalize_x86_128, finalize_x86_32, fmix32, fmix64, mix_x64_128, mix_x86_128, mix_x86_32,
+    murmur3_x64_128, murmur3_x86_128, murmur3_x86_32, spread_x64_128, spread_x86_128, stir1_x64_128, stir1_x86_128,
+    stir2_x64_128, stir2_x86_128, stir3_x86_128, stir4_x86_128, stir_x86_32, tail_x64_128, tail_x86_128, tail_x86_32
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- "Hello, world!", which is shorter than a block of 128 bits
+abbrev pub hello : List ℕ
+hello = [ 0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x2c, 0x20, 0x77, 0x6f, 0x72, 0x6c, 0x64, 0x21 ]
+
+-- "12345678901234567", which has one whole block and a tail
+abbrev pub digits : List ℕ
+digits = [
+  0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37
+]
+
+-- These hashes are from the tests of the Rust crate, which has the bytes of the wide ones, the lowest first.
+
+pub hello32 : murmur3_x86_32 hello 0 ≡ 0xc0363e43
+unfolding body finalize_x86_32 fmix32 mix_x86_32 murmur3_x86_32 stir_x86_32 tail_x86_32
+hello32 = refl
+
+pub digits32 : murmur3_x86_32 digits 0 ≡ 0xc50a5d2b
+unfolding body finalize_x86_32 fmix32 mix_x86_32 murmur3_x86_32 stir_x86_32 tail_x86_32
+digits32 = refl
+
+pub hello86 : murmur3_x86_128 hello 0 ≡ 0xafdd4c3402b4263f0638dfc26acdba7
+unfolding body finalize_x86_128 fmix32 mix_x86_128 murmur3_x86_128 spread_x86_128 stir1_x86_128 stir2_x86_128
+  stir3_x86_128 stir4_x86_128 tail_x86_128
+hello86 = refl
+
+pub digits86 : murmur3_x86_128 digits 0 ≡ 0x409a807c9d9e31426ce2409e43418b6f
+unfolding body finalize_x86_128 fmix32 mix_x86_128 murmur3_x86_128 spread_x86_128 stir1_x86_128 stir2_x86_128
+  stir3_x86_128 stir4_x86_128 tail_x86_128
+digits86 = refl
+
+pub hello64 : murmur3_x64_128 hello 0 ≡ 0x2c326650a8f3c564f1512dd1d2d665df
+unfolding body finalize_x64_128 fmix64 mix_x64_128 murmur3_x64_128 spread_x64_128 stir1_x64_128 stir2_x64_128
+  tail_x64_128
+hello64 = refl
+
+pub digits64 : murmur3_x64_128 digits 0 ≡ 0x291e6386473f7103748617968026b77e
+unfolding body finalize_x64_128 fmix64 mix_x64_128 murmur3_x64_128 spread_x64_128 stir1_x64_128 stir2_x64_128
+  tail_x64_128
+digits64 = refl

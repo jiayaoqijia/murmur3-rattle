@@ -1,0 +1,371 @@
+-- Copyright 2026 The murmur3-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The finalization mix is a bijection on words, so it never makes two states one. This is no protection: a step that
+-- can be undone hides nothing.
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.murmur3.specs.Murmur3 use
+    Four, Two, add32, add64, finalize_x64_128, finalize_x86_128, finalize_x86_32, fmix32, fmix64, fmix_each32,
+    fmix_each64, mul32, mul64, out32, out64, spread_x64_128, spread_x86_128, with_length32, with_length64
+from native.Bits use
+    bit_xor-div-two-pow, bit_xor-lt-two-pow, bit_xor-zero, bit_xor_assoc, bit_xor_cancel_left, bit_xor_cancel_right
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- ---- `x ^= x >> k` can be undone
+
+-- With `b` for `x >> k` and `c` for `x >> 2k`
+drops_two : (x b : ℕ) → bit_xor (bit_xor x b) (bit_xor b 0) ≡ x
+drops_two x b = ap (bit_xor (bit_xor x b)) (bit_xor-zero b) ∙ bit_xor_cancel_right x b
+
+drops_three : (x b c : ℕ) → bit_xor (bit_xor (bit_xor x b) (bit_xor b c)) (bit_xor c 0) ≡ x
+drops_three x b c =
+    ap (bit_xor (bit_xor (bit_xor x b) (bit_xor b c))) (bit_xor-zero c)
+    ∙ ap (λ it. bit_xor it c) (bit_xor_assoc x b (bit_xor b c) ∙ ap (bit_xor x) (bit_xor_cancel_left b c))
+    ∙ bit_xor_cancel_right x c
+
+-- Once, if two shifts leave nothing
+unshift : (k x : ℕ) → x / 2 ^ k / 2 ^ k ≡ 0 → bit_xor (bit_xor x (x / 2 ^ k)) (bit_xor x (x / 2 ^ k) / 2 ^ k) ≡ x
+unshift k x gone =
+    ap (bit_xor (bit_xor x (x / 2 ^ k)))
+      (bit_xor-div-two-pow k x (x / 2 ^ k) ∙ ap (bit_xor (x / 2 ^ k)) gone)
+    ∙ drops_two x (x / 2 ^ k)
+
+-- Twice, if three shifts leave nothing
+abbrev twice : (k y : ℕ) → ℕ
+twice k y = bit_xor (bit_xor y (y / 2 ^ k)) (y / 2 ^ k / 2 ^ k)
+
+unshift_twice : (k x : ℕ) → x / 2 ^ k / 2 ^ k / 2 ^ k ≡ 0 → twice k (bit_xor x (x / 2 ^ k)) ≡ x
+unshift_twice k x gone =
+    let b : ℕ = x / 2 ^ k in
+    let c : ℕ = b / 2 ^ k in
+    let y : ℕ = bit_xor x b in
+    let one : y / 2 ^ k ≡ bit_xor b c = bit_xor-div-two-pow k x b in
+    let two : y / 2 ^ k / 2 ^ k ≡ bit_xor c 0 =
+      ap (λ it. it / 2 ^ k) one ∙ bit_xor-div-two-pow k b c ∙ ap (bit_xor c) gone in
+    (λ i. bit_xor (bit_xor y (one i)) (two i)) ∙ drops_three x b c
+
+-- The other way round
+shift_twice : (k y : ℕ) → y / 2 ^ k / 2 ^ k / 2 ^ k ≡ 0 → bit_xor (twice k y) (twice k y / 2 ^ k) ≡ y
+shift_twice k y gone =
+    let b : ℕ = y / 2 ^ k in
+    let c : ℕ = b / 2 ^ k in
+    let shifted : twice k y / 2 ^ k ≡ bit_xor (bit_xor b c) 0 =
+      bit_xor-div-two-pow k (bit_xor y b) c
+      ∙ (λ i. bit_xor (bit_xor-div-two-pow k y b i) (gone i)) in
+    ap (bit_xor (twice k y)) (shifted ∙ bit_xor-zero (bit_xor b c))
+    ∙ ap (λ it. bit_xor it (bit_xor b c)) (bit_xor_assoc y b c)
+    ∙ bit_xor_cancel_right y (bit_xor b c)
+
+-- ---- The mix of 32 bits. The numbers are the inverses of its factors modulo 2 ^ 32.
+
+unfoldable pub unfmix32 : ℕ → ℕ
+unfmix32 h =
+    let h4 : ℕ = bit_xor h (h / 2 ^ 16) in
+    let h3 : ℕ = mul32 h4 0x7ed1b41d in
+    let h2 : ℕ = twice 13 h3 in
+    let h1 : ℕ = mul32 h2 0xa5cb9243 in
+    bit_xor h1 (h1 / 2 ^ 16)
+
+small32 : (k x : ℕ) → x < 2 ^ 32 → x / 2 ^ k < 2 ^ 32 → bit_xor x (x / 2 ^ k) < 2 ^ 32
+small32 k x = bit_xor-lt-two-pow 32 x (x / 2 ^ k)
+
+pub fmix32-lt : (h : ℕ) → fmix32 h < 2 ^ 32
+unfolding fmix32
+fmix32-lt h =
+    let h2 : ℕ = mul32 (bit_xor h (h / 2 ^ 16)) 0x85ebca6b in
+    small32 16 (mul32 (bit_xor h2 (h2 / 2 ^ 13)) 0xc2b2ae35) omega omega
+
+pub unfmix32-fmix32 : (h : ℕ) → h < 2 ^ 32 → unfmix32 (fmix32 h) ≡ h
+unfolding fmix32 unfmix32
+unfmix32-fmix32 h small =
+    let h1 : ℕ = bit_xor h (h / 2 ^ 16) in
+    let h2 : ℕ = mul32 h1 0x85ebca6b in
+    let h3 : ℕ = bit_xor h2 (h2 / 2 ^ 13) in
+    let h4 : ℕ = mul32 h3 0xc2b2ae35 in
+    let last : ℕ → ℕ = λ it. bit_xor it (it / 2 ^ 16) in
+    let e4 : bit_xor (last h4) (last h4 / 2 ^ 16) ≡ h4 = unshift 16 h4 omega in
+    let s3 : h3 < 2 ^ 32 = small32 13 h2 omega omega in
+    let e3 : mul32 h4 0x7ed1b41d ≡ h3 = omega s3 in
+    let e2 : twice 13 h3 ≡ h2 = unshift_twice 13 h2 omega in
+    let s1 : h1 < 2 ^ 32 = small32 16 h small omega in
+    let e1 : mul32 h2 0xa5cb9243 ≡ h1 = omega s1 in
+    ap (λ it. last (mul32 (twice 13 (mul32 it 0x7ed1b41d)) 0xa5cb9243)) e4
+    ∙ ap (λ it. last (mul32 (twice 13 it) 0xa5cb9243)) e3
+    ∙ ap (λ it. last (mul32 it 0xa5cb9243)) e2
+    ∙ ap last e1
+    ∙ unshift 16 h omega
+
+pub fmix32-unfmix32 : (h : ℕ) → h < 2 ^ 32 → fmix32 (unfmix32 h) ≡ h
+unfolding fmix32 unfmix32
+fmix32-unfmix32 h small =
+    let last : ℕ → ℕ = λ it. bit_xor it (it / 2 ^ 16) in
+    let mid : ℕ → ℕ = λ it. bit_xor it (it / 2 ^ 13) in
+    let h4 : ℕ = last h in
+    let h3 : ℕ = mul32 h4 0x7ed1b41d in
+    let h2 : ℕ = twice 13 h3 in
+    let h1 : ℕ = mul32 h2 0xa5cb9243 in
+    let e1 : last (last h1) ≡ h1 = unshift 16 h1 omega in
+    let s2 : h2 < 2 ^ 32 =
+      bit_xor-lt-two-pow 32 (bit_xor h3 (h3 / 2 ^ 13)) (h3 / 2 ^ 13 / 2 ^ 13) (small32 13 h3 omega omega) omega in
+    let e2 : mul32 h1 0x85ebca6b ≡ h2 = omega s2 in
+    let e3 : mid h2 ≡ h3 = shift_twice 13 h3 omega in
+    let s4 : h4 < 2 ^ 32 = small32 16 h small omega in
+    let e4 : mul32 h3 0xc2b2ae35 ≡ h4 = omega s4 in
+    ap (λ it. last (mul32 (mid (mul32 it 0x85ebca6b)) 0xc2b2ae35)) e1
+    ∙ ap (λ it. last (mul32 (mid it) 0xc2b2ae35)) e2
+    ∙ ap (λ it. last (mul32 it 0xc2b2ae35)) e3
+    ∙ ap last e4
+    ∙ unshift 16 h omega
+
+pub fmix32-injective : (a b : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → fmix32 a ≡ fmix32 b → a ≡ b
+fmix32-injective a b small_a small_b same =
+    sym (unfmix32-fmix32 a small_a) ∙ ap unfmix32 same ∙ unfmix32-fmix32 b small_b
+
+-- ---- The mix of 64 bits. The numbers are the inverses of its factors modulo 2 ^ 64.
+
+unfoldable pub unfmix64 : ℕ → ℕ
+unfmix64 k =
+    let k4 : ℕ = bit_xor k (k / 2 ^ 33) in
+    let k3 : ℕ = mul64 k4 0x9cb4b2f8129337db in
+    let k2 : ℕ = bit_xor k3 (k3 / 2 ^ 33) in
+    let k1 : ℕ = mul64 k2 0x4f74430c22a54005 in
+    bit_xor k1 (k1 / 2 ^ 33)
+
+small64 : (x : ℕ) → x < 2 ^ 64 → bit_xor x (x / 2 ^ 33) < 2 ^ 64
+small64 x small = bit_xor-lt-two-pow 64 x (x / 2 ^ 33) small omega
+
+pub fmix64-lt : (k : ℕ) → fmix64 k < 2 ^ 64
+unfolding fmix64
+fmix64-lt k =
+    let k2 : ℕ = mul64 (bit_xor k (k / 2 ^ 33)) 0xff51afd7ed558ccd in
+    small64 (mul64 (bit_xor k2 (k2 / 2 ^ 33)) 0xc4ceb9fe1a85ec53) omega
+
+pub unfmix64-fmix64 : (k : ℕ) → k < 2 ^ 64 → unfmix64 (fmix64 k) ≡ k
+unfolding fmix64 unfmix64
+unfmix64-fmix64 k small =
+    let turn : ℕ → ℕ = λ it. bit_xor it (it / 2 ^ 33) in
+    let k2 : ℕ = mul64 (turn k) 0xff51afd7ed558ccd in
+    let k4 : ℕ = mul64 (turn k2) 0xc4ceb9fe1a85ec53 in
+    let e4 : turn (turn k4) ≡ k4 = unshift 33 k4 omega in
+    let s3 : turn k2 < 2 ^ 64 = small64 k2 omega in
+    let e3 : mul64 k4 0x9cb4b2f8129337db ≡ turn k2 = omega s3 in
+    let e2 : turn (turn k2) ≡ k2 = unshift 33 k2 omega in
+    let s1 : turn k < 2 ^ 64 = small64 k small in
+    let e1 : mul64 k2 0x4f74430c22a54005 ≡ turn k = omega s1 in
+    ap (λ it. turn (mul64 (turn (mul64 it 0x9cb4b2f8129337db)) 0x4f74430c22a54005)) e4
+    ∙ ap (λ it. turn (mul64 (turn it) 0x4f74430c22a54005)) e3
+    ∙ ap (λ it. turn (mul64 it 0x4f74430c22a54005)) e2
+    ∙ ap turn e1
+    ∙ unshift 33 k omega
+
+pub fmix64-unfmix64 : (k : ℕ) → k < 2 ^ 64 → fmix64 (unfmix64 k) ≡ k
+unfolding fmix64 unfmix64
+fmix64-unfmix64 k small =
+    let turn : ℕ → ℕ = λ it. bit_xor it (it / 2 ^ 33) in
+    let k3 : ℕ = mul64 (turn k) 0x9cb4b2f8129337db in
+    let k1 : ℕ = mul64 (turn k3) 0x4f74430c22a54005 in
+    let e1 : turn (turn k1) ≡ k1 = unshift 33 k1 omega in
+    let s2 : turn k3 < 2 ^ 64 = small64 k3 omega in
+    let e2 : mul64 k1 0xff51afd7ed558ccd ≡ turn k3 = omega s2 in
+    let e3 : turn (turn k3) ≡ k3 = unshift 33 k3 omega in
+    let s4 : turn k < 2 ^ 64 = small64 k small in
+    let e4 : mul64 k3 0xc4ceb9fe1a85ec53 ≡ turn k = omega s4 in
+    ap (λ it. turn (mul64 (turn (mul64 it 0xff51afd7ed558ccd)) 0xc4ceb9fe1a85ec53)) e1
+    ∙ ap (λ it. turn (mul64 (turn it) 0xc4ceb9fe1a85ec53)) e2
+    ∙ ap (λ it. turn (mul64 it 0xc4ceb9fe1a85ec53)) e3
+    ∙ ap turn e4
+    ∙ unshift 33 k omega
+
+pub fmix64-injective : (a b : ℕ) → a < 2 ^ 64 → b < 2 ^ 64 → fmix64 a ≡ fmix64 b → a ≡ b
+fmix64-injective a b small_a small_b same =
+    sym (unfmix64-fmix64 a small_a) ∙ ap unfmix64 same ∙ unfmix64-fmix64 b small_b
+
+-- ---- The whole finalization, with the length and the sums
+
+same_other : (x y n : ℕ) → bit_xor x n ≡ bit_xor y n → x ≡ y
+same_other x y n same = sym (bit_xor_cancel_right x n) ∙ ap (λ it. bit_xor it n) same ∙ bit_xor_cancel_right y n
+
+pub finalize_x86_32-injective : (len a b : ℕ)
+    → a < 2 ^ 32
+    → b < 2 ^ 32
+    → finalize_x86_32 len a ≡ finalize_x86_32 len b
+    → a ≡ b
+unfolding finalize_x86_32
+finalize_x86_32-injective len a b small_a small_b same =
+    let n : ℕ = len % 2 ^ 32 in
+    same_other a b n
+      (fmix32-injective (bit_xor a n) (bit_xor b n) (bit_xor-lt-two-pow 32 a n small_a omega)
+        (bit_xor-lt-two-pow 32 b n small_b omega) same)
+
+pub record Fits32 (h : Four) : Type 0 where
+  pub h1 : h.h1 < 2 ^ 32
+  pub h2 : h.h2 < 2 ^ 32
+  pub h3 : h.h3 < 2 ^ 32
+  pub h4 : h.h4 < 2 ^ 32
+
+back32 : (x y m n : ℕ) → x < 2 ^ 32 → y < 2 ^ 32 → m ≡ n → add32 x m ≡ add32 y n → x ≡ y
+back32 x y m n small_x small_y same sums = omega
+
+spread_x86_128-fits : (h : Four) → Fits32 (spread_x86_128 h)
+unfolding spread_x86_128
+spread_x86_128-fits h = record { h1 = omega; h2 = omega; h3 = omega; h4 = omega }
+
+spread_x86_128-injective : (a b : Four) → Fits32 a → Fits32 b → spread_x86_128 a ≡ spread_x86_128 b → a ≡ b
+unfolding spread_x86_128
+spread_x86_128-injective a b fits_a fits_b same =
+    let q1 = ap (λ (it : Four). it.h1) same in
+    let q2 = ap (λ (it : Four). it.h2) same in
+    let q3 = ap (λ (it : Four). it.h3) same in
+    let q4 = ap (λ (it : Four). it.h4) same in
+    let head : add32 (add32 (add32 a.h1 a.h2) a.h3) a.h4 ≡ add32 (add32 (add32 b.h1 b.h2) b.h3) b.h4 = q1 in
+    let e4 : a.h4 ≡ b.h4 = back32 a.h4 b.h4 _ _ fits_a.h4 fits_b.h4 head q4 in
+    let e3 : a.h3 ≡ b.h3 = back32 a.h3 b.h3 _ _ fits_a.h3 fits_b.h3 head q3 in
+    let e2 : a.h2 ≡ b.h2 = back32 a.h2 b.h2 _ _ fits_a.h2 fits_b.h2 head q2 in
+    let e1 : a.h1 ≡ b.h1 = omega (head, e2, e3, e4, fits_a.h1, fits_b.h1) in
+    λ i. record { h1 = e1 i; h2 = e2 i; h3 = e3 i; h4 = e4 i }
+
+fmix_each32-injective : (a b : Four) → Fits32 a → Fits32 b → fmix_each32 a ≡ fmix_each32 b → a ≡ b
+fmix_each32-injective a b fits_a fits_b same =
+    let e1 = fmix32-injective a.h1 b.h1 fits_a.h1 fits_b.h1 (ap (λ (it : Four). it.h1) same) in
+    let e2 = fmix32-injective a.h2 b.h2 fits_a.h2 fits_b.h2 (ap (λ (it : Four). it.h2) same) in
+    let e3 = fmix32-injective a.h3 b.h3 fits_a.h3 fits_b.h3 (ap (λ (it : Four). it.h3) same) in
+    let e4 = fmix32-injective a.h4 b.h4 fits_a.h4 fits_b.h4 (ap (λ (it : Four). it.h4) same) in
+    λ i. record { h1 = e1 i; h2 = e2 i; h3 = e3 i; h4 = e4 i }
+
+with_length32-injective : (len : ℕ) (a b : Four) → with_length32 len a ≡ with_length32 len b → a ≡ b
+with_length32-injective len a b same =
+    let e1 = same_other a.h1 b.h1 (len % 2 ^ 32) (ap (λ (it : Four). it.h1) same) in
+    let e2 = same_other a.h2 b.h2 (len % 2 ^ 32) (ap (λ (it : Four). it.h2) same) in
+    let e3 = same_other a.h3 b.h3 (len % 2 ^ 32) (ap (λ (it : Four). it.h3) same) in
+    let e4 = same_other a.h4 b.h4 (len % 2 ^ 32) (ap (λ (it : Four). it.h4) same) in
+    λ i. record { h1 = e1 i; h2 = e2 i; h3 = e3 i; h4 = e4 i }
+
+with_length32-fits : (len : ℕ) (h : Four) → Fits32 h → Fits32 (with_length32 len h)
+with_length32-fits len h fits = record {
+  h1 = bit_xor-lt-two-pow 32 h.h1 (len % 2 ^ 32) fits.h1 omega;
+  h2 = bit_xor-lt-two-pow 32 h.h2 (len % 2 ^ 32) fits.h2 omega;
+  h3 = bit_xor-lt-two-pow 32 h.h3 (len % 2 ^ 32) fits.h3 omega;
+  h4 = bit_xor-lt-two-pow 32 h.h4 (len % 2 ^ 32) fits.h4 omega;
+}
+
+fmix_each32-fits : (h : Four) → Fits32 (fmix_each32 h)
+fmix_each32-fits h = record { h1 = fmix32-lt h.h1; h2 = fmix32-lt h.h2; h3 = fmix32-lt h.h3; h4 = fmix32-lt h.h4 }
+
+parts32 : (a1 a2 a3 a4 b1 b2 b3 b4 : ℕ)
+    → a1 < 2 ^ 32
+    → a2 < 2 ^ 32
+    → a3 < 2 ^ 32
+    → a4 < 2 ^ 32
+    → b1 < 2 ^ 32
+    → b2 < 2 ^ 32
+    → b3 < 2 ^ 32
+    → b4 < 2 ^ 32
+    → a1 + a2 * 2 ^ 32 + a3 * 2 ^ 64 + a4 * 2 ^ 96 ≡ b1 + b2 * 2 ^ 32 + b3 * 2 ^ 64 + b4 * 2 ^ 96
+    → (a1 ≡ b1) × (a2 ≡ b2) × (a3 ≡ b3) × (a4 ≡ b4)
+parts32 a1 a2 a3 a4 b1 b2 b3 b4 p1 p2 p3 p4 p5 p6 p7 p8 p9 = (omega, omega, omega, omega)
+
+out32-injective : (a b : Four) → Fits32 a → Fits32 b → out32 a ≡ out32 b → a ≡ b
+out32-injective a b fits_a fits_b same =
+    let (e1, e2, e3, e4) = parts32 a.h1 a.h2 a.h3 a.h4 b.h1 b.h2 b.h3 b.h4
+      fits_a.h1 fits_a.h2 fits_a.h3 fits_a.h4
+      fits_b.h1 fits_b.h2 fits_b.h3 fits_b.h4 same in
+    λ i. record { h1 = e1 i; h2 = e2 i; h3 = e3 i; h4 = e4 i }
+
+-- For inputs of one length, two states of 128 bits never end in the same hash.
+pub finalize_x86_128-injective : (len : ℕ) (a b : Four)
+    → Fits32 a
+    → Fits32 b
+    → out32 (finalize_x86_128 len a) ≡ out32 (finalize_x86_128 len b)
+    → a ≡ b
+unfolding finalize_x86_128
+finalize_x86_128-injective len a b fits_a fits_b same =
+    let start_a = with_length32-fits len a fits_a in
+    let start_b = with_length32-fits len b fits_b in
+    let first_a = spread_x86_128 (with_length32 len a) in
+    let first_b = spread_x86_128 (with_length32 len b) in
+    with_length32-injective len a b
+      (spread_x86_128-injective _ _ start_a start_b
+        (fmix_each32-injective first_a first_b (spread_x86_128-fits _) (spread_x86_128-fits _)
+          (spread_x86_128-injective (fmix_each32 first_a) (fmix_each32 first_b) (fmix_each32-fits first_a)
+            (fmix_each32-fits first_b)
+            (out32-injective _ _ (spread_x86_128-fits (fmix_each32 first_a)) (spread_x86_128-fits (fmix_each32
+              first_b)) same))))
+
+pub record Fits64 (h : Two) : Type 0 where
+  pub h1 : h.h1 < 2 ^ 64
+  pub h2 : h.h2 < 2 ^ 64
+
+back64 : (x y m n : ℕ) → x < 2 ^ 64 → y < 2 ^ 64 → m ≡ n → add64 x m ≡ add64 y n → x ≡ y
+back64 x y m n small_x small_y same sums = omega
+
+spread_x64_128-fits : (h : Two) → Fits64 (spread_x64_128 h)
+unfolding spread_x64_128
+spread_x64_128-fits h = record { h1 = omega; h2 = omega }
+
+spread_x64_128-injective : (a b : Two) → Fits64 a → Fits64 b → spread_x64_128 a ≡ spread_x64_128 b → a ≡ b
+unfolding spread_x64_128
+spread_x64_128-injective a b fits_a fits_b same =
+    let q1 = ap (λ (it : Two). it.h1) same in
+    let q2 = ap (λ (it : Two). it.h2) same in
+    let head : add64 a.h1 a.h2 ≡ add64 b.h1 b.h2 = q1 in
+    let e2 : a.h2 ≡ b.h2 = back64 a.h2 b.h2 _ _ fits_a.h2 fits_b.h2 head q2 in
+    let e1 : a.h1 ≡ b.h1 = omega (head, e2, fits_a.h1, fits_b.h1) in
+    λ i. record { h1 = e1 i; h2 = e2 i }
+
+fmix_each64-injective : (a b : Two) → Fits64 a → Fits64 b → fmix_each64 a ≡ fmix_each64 b → a ≡ b
+fmix_each64-injective a b fits_a fits_b same =
+    let e1 = fmix64-injective a.h1 b.h1 fits_a.h1 fits_b.h1 (ap (λ (it : Two). it.h1) same) in
+    let e2 = fmix64-injective a.h2 b.h2 fits_a.h2 fits_b.h2 (ap (λ (it : Two). it.h2) same) in
+    λ i. record { h1 = e1 i; h2 = e2 i }
+
+with_length64-injective : (len : ℕ) (a b : Two) → with_length64 len a ≡ with_length64 len b → a ≡ b
+with_length64-injective len a b same =
+    let e1 = same_other a.h1 b.h1 (len % 2 ^ 64) (ap (λ (it : Two). it.h1) same) in
+    let e2 = same_other a.h2 b.h2 (len % 2 ^ 64) (ap (λ (it : Two). it.h2) same) in
+    λ i. record { h1 = e1 i; h2 = e2 i }
+
+with_length64-fits : (len : ℕ) (h : Two) → Fits64 h → Fits64 (with_length64 len h)
+with_length64-fits len h fits = record {
+  h1 = bit_xor-lt-two-pow 64 h.h1 (len % 2 ^ 64) fits.h1 omega;
+  h2 = bit_xor-lt-two-pow 64 h.h2 (len % 2 ^ 64) fits.h2 omega;
+}
+
+fmix_each64-fits : (h : Two) → Fits64 (fmix_each64 h)
+fmix_each64-fits h = record { h1 = fmix64-lt h.h1; h2 = fmix64-lt h.h2 }
+
+parts64 : (a1 a2 b1 b2 : ℕ)
+    → a1 < 2 ^ 64
+    → a2 < 2 ^ 64
+    → b1 < 2 ^ 64
+    → b2 < 2 ^ 64
+    → a1 + a2 * 2 ^ 64 ≡ b1 + b2 * 2 ^ 64
+    → (a1 ≡ b1) × (a2 ≡ b2)
+parts64 a1 a2 b1 b2 p1 p2 p3 p4 p5 = (omega, omega)
+
+out64-injective : (a b : Two) → Fits64 a → Fits64 b → out64 a ≡ out64 b → a ≡ b
+out64-injective a b fits_a fits_b same =
+    let (e1, e2) = parts64 a.h1 a.h2 b.h1 b.h2
+      fits_a.h1 fits_a.h2
+      fits_b.h1 fits_b.h2 same in
+    λ i. record { h1 = e1 i; h2 = e2 i }
+
+-- For inputs of one length, two states of 128 bits never end in the same hash.
+pub finalize_x64_128-injective : (len : ℕ) (a b : Two)
+    → Fits64 a
+    → Fits64 b
+    → out64 (finalize_x64_128 len a) ≡ out64 (finalize_x64_128 len b)
+    → a ≡ b
+unfolding finalize_x64_128
+finalize_x64_128-injective len a b fits_a fits_b same =
+    let start_a = with_length64-fits len a fits_a in
+    let start_b = with_length64-fits len b fits_b in
+    let first_a = spread_x64_128 (with_length64 len a) in
+    let first_b = spread_x64_128 (with_length64 len b) in
+    with_length64-injective len a b
+      (spread_x64_128-injective _ _ start_a start_b
+        (fmix_each64-injective first_a first_b (spread_x64_128-fits _) (spread_x64_128-fits _)
+          (spread_x64_128-injective (fmix_each64 first_a) (fmix_each64 first_b) (fmix_each64-fits first_a)
+            (fmix_each64-fits first_b)
+            (out64-injective _ _ (spread_x64_128-fits (fmix_each64 first_a)) (spread_x64_128-fits (fmix_each64
+              first_b)) same))))

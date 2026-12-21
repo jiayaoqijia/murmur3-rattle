@@ -1,0 +1,27 @@
+-- Copyright 2026 The murmur3-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.example.crate.needs use of_parts-returns-goal
+from Rattle.murmur3.specs use digest_x64_128, more_x64_128, new_x64_128
+from Rattle.murmur3.specs.Lemmas use digest_x64_128-new, more_x64_128-append
+from std.List use ◌++◌
+from std.Path use ap, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub of_parts-returns {𝓁} : of_parts-returns-goal {𝓁}
+of_parts-returns known =
+    let head = known.args.head.now in
+    let body = known.args.body.now in
+    let start = new_x64_128 known.args.seed in
+    known.finish.ensures.value
+    ∙ ap digest_x64_128
+        (known.write-2.ensures.value
+          ∙ ap (more_x64_128 body)
+              (known.write.ensures.value ∙ ap (more_x64_128 head) known.new-hasher.ensures.value)
+          ∙ more_x64_128-append head body start)
+    ∙ digest_x64_128-new (head ++ body) known.args.seed

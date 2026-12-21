@@ -1,0 +1,11 @@
+-- Copyright 2026 The murmur3-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Murmur3` is the reference code. `Stream` is a hasher that gets its input in pieces. `Lemmas` joins the two, and has
+-- the laws of the finalization.
+
+pub mod Lemmas
+pub mod Murmur3
+pub mod Stream
+pub from Murmur3 use *
+pub from Stream use *

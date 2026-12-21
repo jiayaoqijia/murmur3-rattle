@@ -1,0 +1,186 @@
+// Copyright 2026 The murmur3-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! MurmurHash3_x86_128: four words of 32 bits, and blocks of 16 bytes.
+
+use crate::words::{next32, put};
+use crate::x86_32::fmix32;
+use std::marker::Model;
+
+/// The four words. A contract sees them as `specs.Four`.
+#[derive(Clone, Copy)]
+struct Four {
+    h1: u32,
+    h2: u32,
+    h3: u32,
+    h4: u32,
+}
+
+impl Model for Four {
+    ghost Value = { specs.Four };
+    ghost Four = { λ h1 h2 h3 h4. record { h1 = h1; h2 = h2; h3 = h3; h4 = h4 } };
+}
+
+#[inline(always)]
+fn stir1(k1: u32) -> u32
+    ensures { result ≡ specs.stir1_x86_128 k1 }
+{
+    k1.wrapping_mul(0x239b_961b).rotate_left(15).wrapping_mul(0xab0e_9789)
+}
+
+#[inline(always)]
+fn stir2(k2: u32) -> u32
+    ensures { result ≡ specs.stir2_x86_128 k2 }
+{
+    k2.wrapping_mul(0xab0e_9789).rotate_left(16).wrapping_mul(0x38b3_4ae5)
+}
+
+#[inline(always)]
+fn stir3(k3: u32) -> u32
+    ensures { result ≡ specs.stir3_x86_128 k3 }
+{
+    k3.wrapping_mul(0x38b3_4ae5).rotate_left(17).wrapping_mul(0xa1e3_8b93)
+}
+
+#[inline(always)]
+fn stir4(k4: u32) -> u32
+    ensures { result ≡ specs.stir4_x86_128 k4 }
+{
+    k4.wrapping_mul(0xa1e3_8b93).rotate_left(18).wrapping_mul(0x239b_961b)
+}
+
+/// The four words of a block or of a tail. Bytes that aren't there count as 0.
+#[inline(always)]
+fn load(bytes: &[u8]) -> (u32, u32, u32, u32)
+    ensures {
+        result
+          ≡ (specs.getblock32 0 bytes.now, specs.getblock32 1 bytes.now, specs.getblock32 2 bytes.now,
+              specs.getblock32 3 bytes.now)
+    }
+{
+    let (k1, rest) = next32(bytes);
+    let (k2, rest) = next32(rest);
+    let (k3, rest) = next32(rest);
+    let (k4, _) = next32(rest);
+    (k1, k2, k3, k4)
+}
+
+/// One block.
+#[inline(always)]
+fn mix(h: Four, block: &[u8; 16]) -> Four
+    ensures { result ≡ specs.mix_x86_128 block.now h }
+{
+    let (k1, k2, k3, k4) = load(block);
+    let h1 = (h.h1 ^ stir1(k1)).rotate_left(19).wrapping_add(h.h2).wrapping_mul(5).wrapping_add(0x561c_cd1b);
+    let h2 = (h.h2 ^ stir2(k2)).rotate_left(17).wrapping_add(h.h3).wrapping_mul(5).wrapping_add(0x0bca_a747);
+    let h3 = (h.h3 ^ stir3(k3)).rotate_left(15).wrapping_add(h.h4).wrapping_mul(5).wrapping_add(0x96cd_1c35);
+    let h4 = (h.h4 ^ stir4(k4)).rotate_left(13).wrapping_add(h1).wrapping_mul(5).wrapping_add(0x32ac_3b17);
+    Four { h1, h2, h3, h4 }
+}
+
+/// The bytes after the last block.
+#[inline(always)]
+fn tail(h: Four, tail: &[u8]) -> Four
+    ensures { result ≡ specs.tail_x86_128 tail.now h }
+{
+    let (k1, k2, k3, k4) = load(tail);
+    Four { h1: h.h1 ^ stir1(k1), h2: h.h2 ^ stir2(k2), h3: h.h3 ^ stir3(k3), h4: h.h4 ^ stir4(k4) }
+}
+
+#[inline(always)]
+fn spread(h: Four) -> Four
+    ensures { result ≡ specs.spread_x86_128 h }
+{
+    let h1 = h.h1.wrapping_add(h.h2).wrapping_add(h.h3).wrapping_add(h.h4);
+    Four { h1, h2: h.h2.wrapping_add(h1), h3: h.h3.wrapping_add(h1), h4: h.h4.wrapping_add(h1) }
+}
+
+#[inline(always)]
+fn finalize(len: u32, h: Four) -> u128
+    ensures { result ≡ specs.out32 (specs.finalize_x86_128 len h) }
+{
+    let a = spread(Four { h1: h.h1 ^ len, h2: h.h2 ^ len, h3: h.h3 ^ len, h4: h.h4 ^ len });
+    let b = spread(Four { h1: fmix32(a.h1), h2: fmix32(a.h2), h3: fmix32(a.h3), h4: fmix32(a.h4) });
+    b.h1 as u128 + ((b.h2 as u128) << 32) + ((b.h3 as u128) << 64) + ((b.h4 as u128) << 96)
+}
+
+/// Takes all whole blocks, and gives the words after them and the bytes that are left.
+#[inline(always)]
+fn settle(h: Four, bytes: &[u8]) -> (Four, &[u8])
+    ensures { record { h = result.0; rest = result.1.now } ≡ specs.settle 16 specs.mix_x86_128 bytes.now h }
+{
+    let mut h = h;
+    let mut rest = bytes;
+    while let Some((block, others)) = rest.split_first_chunk::<16>() {
+        h = mix(h, block);
+        rest = others;
+    }
+    (h, rest)
+}
+
+/// The hash of a slice.
+#[inline]
+pub fn murmur3_x86_128_of_slice(source: &[u8], seed: u32) -> u128
+    ensures { result ≡ specs.murmur3_x86_128 source.now seed }
+{
+    let (h, rest) = settle(Four { h1: seed, h2: seed, h3: seed, h4: seed }, source);
+    finalize((source.len() % 0x1_0000_0000) as u32, tail(h, rest))
+}
+
+/// MurmurHash3_x86_128 of input that comes in pieces. A contract sees it as `specs.Held`.
+#[derive(Clone, Copy)]
+pub struct HasherX86_128 {
+    h: Four,
+    /// The bytes since the last whole block are at its start, and there are `len % 16` of them.
+    buffer: [u8; 16],
+    /// How many bytes came so far, modulo 2^32.
+    len: u32,
+}
+
+impl Model for HasherX86_128 {
+    ghost Value = { specs.Held specs.Four };
+    ghost HasherX86_128 = { λ h buffer len. record { h = h; kept = take (len % 16) buffer; len = len } };
+}
+
+impl HasherX86_128 {
+    /// A hasher that got nothing yet.
+    #[inline]
+    pub fn new(seed: u32) -> HasherX86_128
+        ensures { result ≡ specs.new_x86_128 seed }
+    {
+        HasherX86_128 { h: Four { h1: seed, h2: seed, h3: seed, h4: seed }, buffer: [0; 16], len: 0 }
+    }
+
+    /// Adds bytes to the input. Where it is cut makes no difference.
+    #[inline]
+    pub fn write(&mut self, bytes: &[u8])
+        ensures { self.new ≡ specs.more_x86_128 bytes.now self.old }
+    {
+        let filled = (self.len % 16) as usize;
+        self.len = self.len.wrapping_add((bytes.len() % 0x1_0000_0000) as u32);
+        if bytes.len() < 16 - filled {
+            put(&mut self.buffer, filled, bytes);
+            return;
+        }
+        let mut h = self.h;
+        let mut rest = bytes;
+        if filled != 0 {
+            let (first, others) = bytes.split_at(16 - filled);
+            put(&mut self.buffer, filled, first);
+            h = mix(h, &self.buffer);
+            rest = others;
+        }
+        let (h, rest) = settle(h, rest);
+        self.h = h;
+        put(&mut self.buffer, 0, rest);
+    }
+
+    /// The hash of all bytes so far. The hasher stays as it is, so more can follow.
+    #[inline]
+    pub fn finish(&self) -> u128
+        ensures { result ≡ specs.digest_x86_128 self.now }
+    {
+        let kept = self.buffer.split_at((self.len % 16) as usize).0;
+        finalize(self.len, tail(self.h, kept))
+    }
+}
